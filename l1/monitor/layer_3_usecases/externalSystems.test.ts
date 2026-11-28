@@ -214,3 +214,9 @@ test('the handlers: shop:admin reads shop and is refused for billing and without
     forbidden,
   );
 });
+
+test('rt336: the view says whether the test bench is on (the panel shows the Save of a generated setting only then)', async () => {
+  assert.equal((await externalSystemsOf(deps(), '102047', 'shop')).benchWritesGenerated, false, 'absent: off');
+  assert.equal((await externalSystemsOf({ ...deps(), benchWritesGenerated: () => false }, '102047', 'shop')).benchWritesGenerated, false);
+  assert.equal((await externalSystemsOf({ ...deps(), benchWritesGenerated: () => true }, '102047', 'shop')).benchWritesGenerated, true);
+});

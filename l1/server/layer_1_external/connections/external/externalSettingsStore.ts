@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs';
 import type { TableDefinition } from '/_102034_/l1/server/layer_1_external/persistence/contracts.js';
 import type { ExternalRef } from '/_102034_/l1/server/layer_1_external/connections/external/sendExternal.js';
 import type { ExternalSystemDeclaration } from '/_102034_/l2/shared/contracts/connections/externalSystem.js';
+import { getLocalTestConfig } from '/_102034_/l1/server/layer_1_external/config/localTestConfig.js';
 
 export const EXTERNAL_SETTINGS_TABLE = 'platform_external_settings';
 
@@ -83,6 +84,12 @@ export interface ExternalSettingsDeps {
   key: Buffer | null;
   now?: () => Date;
   log?: (line: string) => void;
+  /**
+   * Is the test bench on? Only then may the panel write a `generated` setting: the bench has no real robot to make the value, and
+   * the tester must know it. Default: the local test session (`LOCAL_TEST_SESSION_ENABLED` with a valid manifest; an unreadable
+   * manifest throws). On the VM and in production the flag does not exist, so this is always false there.
+   */
+  benchWritesGenerated?: () => boolean;
 }
 
 interface StoredSetting {
@@ -168,6 +175,7 @@ function rowOf(value: unknown): StoredSetting | null {
 export function createExternalSettingsStore(deps: ExternalSettingsDeps): ExternalSettingsStore {
   const now = deps.now ?? (() => new Date());
   const log = deps.log ?? ((line: string) => { console.warn(line); });
+  const benchWritesGenerated = deps.benchWritesGenerated ?? (() => getLocalTestConfig(process.env).enabled);
   const table = quote(EXTERNAL_SETTINGS_TABLE);
 
   async function rowsOf(projectId: string, systemId: string): Promise<StoredSetting[]> {
@@ -189,7 +197,8 @@ export function createExternalSettingsStore(deps: ExternalSettingsDeps): Externa
       const declaration = await declarationOf(ref);
       const declared = declaration?.settings.find((item) => item.id === settingId);
       if (!declared) return { ok: false, code: 'refused' };
-      if (declared.generated === true) return { ok: false, code: 'generated' };
+      const benchWrite = declared.generated === true;
+      if (benchWrite && !benchWritesGenerated()) return { ok: false, code: 'generated' };
       if (declared.secret && !deps.key) {
         noteSecretsDisabled(log);
         return { ok: false, code: 'disabled' };
@@ -199,6 +208,7 @@ export function createExternalSettingsStore(deps: ExternalSettingsDeps): Externa
         `INSERT INTO ${table} (${quote('projectId')}, ${quote('systemId')}, ${quote('settingId')}, ${quote('value')}, ${quote('secret')}, ${quote('writtenBy')}, ${quote('writtenAt')}) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (${quote('projectId')}, ${quote('systemId')}, ${quote('settingId')}) DO UPDATE SET ${quote('value')} = EXCLUDED.${quote('value')}, ${quote('secret')} = EXCLUDED.${quote('secret')}, ${quote('writtenBy')} = EXCLUDED.${quote('writtenBy')}, ${quote('writtenAt')} = EXCLUDED.${quote('writtenAt')}`,
         [ref.projectId, ref.systemId, settingId, stored, declared.secret, by, now().toISOString()],
       );
+      if (benchWrite) log(`[external] bench: generated setting ${ref.systemId}.${settingId} written by ${by}`);
       return { ok: true };
     },
 

@@ -55,6 +55,7 @@ interface SystemView {
 interface SystemsPayload {
   systems?: SystemView[];
   modules?: string[];
+  benchWritesGenerated?: boolean;
 }
 
 function moduleFromLocation(): string {
@@ -82,6 +83,7 @@ export class MonitorWebDesktopExternalSystemsPage extends CollabLitElement {
   moduleId = '';
   declare modules: string[];
   declare systems: SystemView[];
+  benchWritesGenerated = false;
   declare drafts: Record<string, string>;
 
   constructor() {
@@ -119,8 +121,10 @@ export class MonitorWebDesktopExternalSystemsPage extends CollabLitElement {
       this.status = externalSystemsErrorText(res.error?.code, text, text.loadFailed);
       this.modules = [];
       this.systems = [];
+      this.benchWritesGenerated = false;
       return;
     }
+    this.benchWritesGenerated = res.data.benchWritesGenerated === true;
     this.modules = res.data.modules ?? [];
     this.systems = res.data.systems ?? [];
     if (this.moduleId === '') {
@@ -235,13 +239,15 @@ export class MonitorWebDesktopExternalSystemsPage extends CollabLitElement {
                   </span>
                   ${setting.generated
                     ? html`
-                      <span class="muted text-xs">${text.generated}</span>
+                      <span class="muted text-xs">${this.benchWritesGenerated ? text.generatedBench : text.generated}</span>
                       <button
                         class="rounded-full px-3 py-1 text-xs disabled:opacity-50"
                         ?disabled=${this.busy || setting.status !== 'filled'}
                         @click=${() => { void this.clearSetting(system.systemId, setting.settingId); }}
                       >${text.clear}</button>`
-                    : html`
+                    : null}
+                  ${!setting.generated || this.benchWritesGenerated
+                    ? html`
                       <input
                         class="rounded-full px-3 py-1 text-sm"
                         type=${setting.secret ? 'password' : 'text'}
@@ -257,7 +263,8 @@ export class MonitorWebDesktopExternalSystemsPage extends CollabLitElement {
                         class="primary rounded-full px-3 py-1 text-xs disabled:opacity-50"
                         ?disabled=${this.busy}
                         @click=${() => { void this.saveSetting(system.systemId, setting.settingId); }}
-                      >${text.save}</button>`}
+                      >${text.save}</button>`
+                    : null}
                 </li>
               `;
             })}

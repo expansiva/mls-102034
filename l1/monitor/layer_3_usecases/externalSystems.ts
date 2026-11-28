@@ -21,6 +21,8 @@ export interface ExternalSystemsDeps {
   writeFailureCount(): number;
   /** `https://host` of this app, or empty when the app has no public domain yet. */
   publicOrigin(): string;
+  /** Is the test bench on (see `ExternalSettingsDeps.benchWritesGenerated`)? Absent: off. */
+  benchWritesGenerated?(): boolean;
 }
 
 export interface ExternalHostView {
@@ -66,6 +68,8 @@ export interface ExternalSystemView {
 
 export interface ExternalSystemsOfResult {
   systems: ExternalSystemView[];
+  /** The test bench is on: the panel may write a `generated` setting (the value stays sealed and out of the log). */
+  benchWritesGenerated: boolean;
 }
 
 /**
@@ -172,7 +176,7 @@ export async function externalSystemsOf(
     });
   }
 
-  return { systems };
+  return { systems, benchWritesGenerated: deps.benchWritesGenerated?.() === true };
 }
 
 export async function setExternalSetting(

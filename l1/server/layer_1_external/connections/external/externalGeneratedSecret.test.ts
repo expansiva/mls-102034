@@ -25,7 +25,7 @@ const declaration: ExternalSystemDeclaration = {
 const ref: ExternalRef = { projectId: '102034', moduleId: 'exampleModule', systemId: declaration.systemId };
 const GEN = 'signingKey';
 
-function storeOf(key: Buffer | null = KEY, lines: string[] = []) {
+function storeOf(key: Buffer | null = KEY, lines: string[] = [], bench = false) {
   const db = memorySettingsDb();
   const writes: unknown[][] = [];
   const recording: ExternalSettingsDb = {
@@ -34,7 +34,7 @@ function storeOf(key: Buffer | null = KEY, lines: string[] = []) {
       return db.query(sql, params);
     },
   };
-  return { store: createExternalSettingsStore({ declarationOf: () => declaration, moduleOf: () => ref.moduleId, db: recording, key, log: (line) => { lines.push(line); } }), writes, lines };
+  return { store: createExternalSettingsStore({ declarationOf: () => declaration, moduleOf: () => ref.moduleId, db: recording, key, log: (line) => { lines.push(line); }, benchWritesGenerated: () => bench }), writes, lines };
 }
 
 describe('rt331 s1: the contract', () => {
@@ -92,6 +92,37 @@ describe('rt331 s1: ensureGeneratedSecret', () => {
     const { store } = storeOf();
     assert.deepEqual(await store.set(ref, GEN, 'anything', 'admin'), { ok: false, code: 'generated' });
     assert.deepEqual(await store.set(ref, 'manualKey', 'sk-hand', 'admin'), { ok: true });
+  });
+
+  it('rt336: on the test bench the panel writes a generated setting: sealed, read back by secretOf and ensureGeneratedSecret, value out of the log', async () => {
+    const lines: string[] = [];
+    const { store, writes } = storeOf(KEY, lines, true);
+    assert.deepEqual(await store.set(ref, GEN, 'bench-value-123', 'tester@example.com'), { ok: true });
+    assert.deepEqual(await store.secretOf(ref, GEN), { ok: true, value: 'bench-value-123' });
+    assert.deepEqual(await store.ensureGeneratedSecret(ref, GEN), { ok: true, value: 'bench-value-123' }, 'nothing is made over the written value');
+    assert.equal(JSON.stringify(writes).includes('bench-value-123'), false, 'sealed');
+    assert.deepEqual(lines, [`[external] bench: generated setting ${ref.systemId}.${GEN} written by tester@example.com`]);
+    assert.equal(lines.join('\n').includes('bench-value-123'), false);
+    // A non-generated setting writes as before, without the bench line.
+    assert.deepEqual(await store.set(ref, 'manualKey', 'sk-hand', 'admin'), { ok: true });
+    assert.equal(lines.length, 1);
+  });
+
+  it('rt336: off the bench (default off) the generated setting is still refused, with nothing stored or logged', async () => {
+    const lines: string[] = [];
+    const { store, writes } = storeOf(KEY, lines, false);
+    assert.deepEqual(await store.set(ref, GEN, 'x-value', 'admin'), { ok: false, code: 'generated' });
+    assert.equal(writes.length, 0);
+    assert.equal(lines.length, 0);
+    // Without the dep, the default reads the local test session: not switched on here, so refused too.
+    const prior = process.env.LOCAL_TEST_SESSION_ENABLED;
+    delete process.env.LOCAL_TEST_SESSION_ENABLED;
+    try {
+      const bare = createExternalSettingsStore({ declarationOf: () => declaration, moduleOf: () => ref.moduleId, db: memorySettingsDb(), key: KEY });
+      assert.deepEqual(await bare.set(ref, GEN, 'x-value', 'admin'), { ok: false, code: 'generated' });
+    } finally {
+      if (prior !== undefined) process.env.LOCAL_TEST_SESSION_ENABLED = prior;
+    }
   });
 
   it('the value is stored sealed, never in the clear', async () => {

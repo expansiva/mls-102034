@@ -75,4 +75,30 @@ describe('rt331 s2: the telegram, the generated secret and the hook', () => {
     assert.equal(JSON.stringify(events).includes(value), false, 'not in the record');
     assert.equal(lines.some((line) => line.includes(value)), false, 'not in the log');
   });
+
+  it('rt336: on the bench, a value written through the panel is the one the hook checks: 200 with it, 401 with another', async () => {
+    const lines: string[] = [];
+    const store = createExternalSettingsStore({ declarationOf: () => declaration, moduleOf: () => 'telegram', db: memorySettingsDb(), key: KEY, log: (line) => lines.push(line), benchWritesGenerated: () => true });
+    assert.deepEqual(await store.set(ref, 'incomingMessageSecret', 'bench-secret-777', 'tester'), { ok: true });
+    const seen = new Set<string>();
+    const deps: ExternalHookDeps = {
+      declarationOf: async () => declaration,
+      secretOf: async (r, id) => { const got = await store.secretOf(r, id); return got.ok ? got.value ?? null : null; },
+      seen: async (notice) => (seen.has(notice.noticeId) ? false : (seen.add(notice.noticeId), true)),
+      forget: async (notice) => { seen.delete(notice.noticeId); },
+      organizationOf: () => 'org-1',
+      record: async () => undefined,
+      deliver: async () => ({ ok: true, output: {} }),
+      now: () => new Date('2026-11-28T12:00:00.000Z'),
+      allow: () => true,
+      log: () => undefined,
+    };
+    const target = { projectId: '102047', moduleId: 'telegram', systemId: 'telegram', operationId: 'messageArrived' };
+    const payload = Buffer.from(JSON.stringify({ update_id: 2, message: { message_id: 2, date: 1, chat: { id: 5, type: 'private' }, text: 'oi' } }));
+    const good = await handleExternalHook({ target, rawBody: payload, headers: { 'x-telegram-bot-api-secret-token': 'bench-secret-777' }, query: { bot: 'bot-7' }, remoteAddress: '1.2.3.4' }, deps);
+    assert.equal(good.status, 200);
+    const bad = await handleExternalHook({ target, rawBody: payload, headers: { 'x-telegram-bot-api-secret-token': 'another-value' }, query: { bot: 'bot-7' }, remoteAddress: '1.2.3.4' }, deps);
+    assert.equal(bad.status, 401);
+    assert.equal(lines.some((line) => line.includes('bench-secret-777')), false, 'the value is not in the log');
+  });
 });
