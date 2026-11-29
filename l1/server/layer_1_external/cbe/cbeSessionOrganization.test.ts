@@ -40,6 +40,7 @@ void test('session organization is the project one', async (t) => {
   // The fake collab-auth: select-org and refresh answer for the members of PROJECT_ORG only.
   const requested: Array<{ url: string; org: unknown }> = [];
   let refreshAnswer: 'member' | 'no-org' = 'member';
+  let selectMode: 'normal' | 'unauthorized' | 'server-error' | 'garbage' = 'normal';
   const server = createServer(async (request, reply) => {
     if (request.url === '/.well-known/jwks.json') {
       reply.setHeader('content-type', 'application/json');
@@ -52,6 +53,9 @@ void test('session organization is the project one', async (t) => {
     requested.push({ url: String(request.url), org: parsed.org_id });
     reply.setHeader('content-type', 'application/json');
     if (request.url === '/auth/select-org') {
+      if (selectMode === 'unauthorized') { reply.statusCode = 401; reply.end('{}'); return; }
+      if (selectMode === 'server-error') { reply.statusCode = 502; reply.end('{}'); return; }
+      if (selectMode === 'garbage') { reply.end('{"nothing":true}'); return; }
       const member = String(request.headers.authorization).includes(memberMarker.value) && parsed.org_id === PROJECT_ORG;
       if (!member) { reply.statusCode = 403; reply.end('{}'); return; }
       reply.end(JSON.stringify({ access_token: await sign('user', { active_org: { id: PROJECT_ORG } }) }));
@@ -133,6 +137,50 @@ void test('session organization is the project one', async (t) => {
     const set = cookiesOf(res);
     assert.ok(set.some((c) => c.startsWith('cauth=') && c.includes('Expires=')));
     assert.ok(!set.some((c) => /^cauth=[^;]+\./.test(c)));
+  });
+
+  await t.test('select-org reasons: 403 not-member, 401 invalid-token, 5xx or invalid answer unavailable', async () => {
+    const token = await sign('user', { active_org: { id: OTHER_ORG } });
+    memberMarker.value = token;
+    const { selectOrganizationResult } = await import('/_102034_/l1/server/layer_1_external/cbe/cbeAuthJwt.js');
+    const { verifyAccessToken } = await import('/_102034_/l1/server/layer_1_external/cbe/cbeAuthJwt.js');
+    const original = await verifyAccessToken(token);
+    const reasonOf = async (mode: typeof selectMode, who = token) => {
+      selectMode = mode;
+      const r = await selectOrganizationResult(who, original, PROJECT_ORG);
+      return r.ok ? 'ok' : r.reason;
+    };
+    try {
+      assert.equal(await reasonOf('normal'), 'ok');
+      assert.equal(await reasonOf('normal', 'not-the-member'), 'not-member');
+      assert.equal(await reasonOf('unauthorized'), 'invalid-token');
+      assert.equal(await reasonOf('server-error'), 'unavailable');
+      assert.equal(await reasonOf('garbage'), 'unavailable');
+    } finally {
+      selectMode = 'normal';
+    }
+  });
+
+  await t.test('login answers 403 ORG_NOT_MEMBER, 401 or 503 AUTH_UNAVAILABLE by the reason', async () => {
+    const token = await sign('user', { active_org: { id: OTHER_ORG } });
+    memberMarker.value = token;
+    try {
+      selectMode = 'unauthorized';
+      const invalid = await login({ access_token: token });
+      assert.equal(invalid.statusCode, 401);
+      assert.equal((invalid.json() as { code?: string }).code, undefined);
+      selectMode = 'server-error';
+      const down = await login({ access_token: token });
+      assert.equal(down.statusCode, 503);
+      assert.equal((down.json() as { code: string }).code, 'AUTH_UNAVAILABLE');
+      assert.ok(!cookiesOf(down).some((c) => c.startsWith('cauth=') && /^cauth=[^;]+\./.test(c)));
+      selectMode = 'garbage';
+      assert.equal((await login({ access_token: token })).statusCode, 503);
+    } finally {
+      selectMode = 'normal';
+    }
+    memberMarker.value = 'nobody';
+    assert.equal((await login({ access_token: token })).statusCode, 403);
   });
 
   await t.test('org_id in the body is ignored', async () => {

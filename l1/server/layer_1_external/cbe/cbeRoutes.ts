@@ -22,6 +22,7 @@ import {
   parseCookies,
   resolveJwtSession,
   selectOrganization,
+  selectOrganizationResult,
   verifyAccessToken,
   type JwtSession,
 } from '/_102034_/l1/server/layer_1_external/cbe/cbeAuthJwt.js';
@@ -365,11 +366,22 @@ async function handleAuthSession(body: CbeRequestAuthSession, reply: FastifyRepl
     let selectedClaims = claims;
     if (project) {
       // One organization per VM: the session always opens in the project's. The body's org_id is ignored.
-      selectedToken = currentOrg === project.id ? accessToken : await selectOrganization(accessToken, claims, project.id);
-      if (!selectedToken) {
-        logSessionRefused(project, currentOrg, claims.sub);
-        reply.code(403).header('set-cookie', clearedAuthCookies()).send({ statusCode: 403, code: 'ORG_NOT_MEMBER', orgName: project.name, msg: 'No login in this organization' });
-        return;
+      if (currentOrg === project.id) {
+        selectedToken = accessToken;
+      } else {
+        const selected = await selectOrganizationResult(accessToken, claims, project.id);
+        if (!selected.ok) {
+          logSessionRefused(project, currentOrg, claims.sub);
+          if (selected.reason === 'unavailable') {
+            reply.code(503).send({ statusCode: 503, code: 'AUTH_UNAVAILABLE', msg: 'The session could not be established now' });
+          } else if (selected.reason === 'invalid-token') {
+            reply.code(CBE_HTTP_UNAUTHORIZED).header('set-cookie', clearedAuthCookies()).send({ statusCode: CBE_HTTP_UNAUTHORIZED, msg: 'invalid access token' });
+          } else {
+            reply.code(403).header('set-cookie', clearedAuthCookies()).send({ statusCode: 403, code: 'ORG_NOT_MEMBER', orgName: project.name, msg: 'No login in this organization' });
+          }
+          return;
+        }
+        selectedToken = selected.token;
       }
       if (selectedToken !== accessToken) selectedClaims = await verifyAccessToken(selectedToken);
     } else {

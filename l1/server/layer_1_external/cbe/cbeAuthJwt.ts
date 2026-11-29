@@ -95,23 +95,39 @@ export function sameSelectedSession(previous: CollabAuthClaims, current: CollabA
   return Boolean(previous.sub) && current.sub === previous.sub && activeOrganizationId(current) === orgId;
 }
 
-/** The issuer checks membership; the returned JWT is checked again locally. */
-export async function selectOrganization(accessToken: string, original: CollabAuthClaims, orgId: string): Promise<string | null> {
+export type SelectOrganizationResult =
+  | { ok: true; token: string }
+  | { ok: false; reason: 'not-member' | 'invalid-token' | 'unavailable' };
+
+/**
+ * The issuer checks membership; the returned JWT is checked again locally.
+ * The status decides the reason: 403 = no membership, 401 = the token itself is refused,
+ * anything else (network, 5xx, invalid answer) = the issuer could not answer.
+ */
+export async function selectOrganizationResult(accessToken: string, original: CollabAuthClaims, orgId: string): Promise<SelectOrganizationResult> {
   try {
     const response = await fetch(`${authBaseUrl()}/auth/select-org`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
       body: JSON.stringify({ org_id: orgId }),
     });
-    if (!response.ok) return null;
+    if (response.status === 403) return { ok: false, reason: 'not-member' };
+    if (response.status === 401) return { ok: false, reason: 'invalid-token' };
+    if (!response.ok) return { ok: false, reason: 'unavailable' };
     const data = await response.json() as { access_token?: unknown };
-    if (typeof data.access_token !== 'string') return null;
+    if (typeof data.access_token !== 'string') return { ok: false, reason: 'unavailable' };
     const selected = await verifyAccessToken(data.access_token);
-    if (!sameSelectedSession(original, selected, orgId)) return null;
-    return data.access_token;
+    if (!sameSelectedSession(original, selected, orgId)) return { ok: false, reason: 'unavailable' };
+    return { ok: true, token: data.access_token };
   } catch {
-    return null;
+    return { ok: false, reason: 'unavailable' };
   }
+}
+
+/** The token of the selected organization, or null on any failure (the reason is `selectOrganizationResult`'s). */
+export async function selectOrganization(accessToken: string, original: CollabAuthClaims, orgId: string): Promise<string | null> {
+  const result = await selectOrganizationResult(accessToken, original, orgId);
+  return result.ok ? result.token : null;
 }
 
 /** Exchanges a refresh token for a fresh access token; null on any failure. */
