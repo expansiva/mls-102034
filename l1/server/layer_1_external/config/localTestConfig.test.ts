@@ -269,3 +269,25 @@ test('presentation is accepted only when declared, and the cache ignores a later
   assert.throws(() => getLocalTestConfig(env, cached), LocalTestConfigError);
   resetLocalTestConfigCache();
 });
+
+test('with a project file the bench cmOrgId is the project organization; without one, the legacy id', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rt338-bench-'));
+  writeFileSync(join(dir, `${PROJECT}.json`), JSON.stringify({
+    schema: 1,
+    generatedAt: '2026-11-29T00:00:00Z',
+    org: { orgId: 'org-project', slug: 'p', name: 'P', createdAt: '2026-01-01T00:00:00Z' },
+    project: { projectId: PROJECT, domain: 'x.invalid', appEnv: null, language: null, type: 'app', createdAt: '2026-01-01T00:00:00Z' },
+  }));
+  const before = process.env.CBE_PROJECT_FILES_DIR;
+  process.env.CBE_PROJECT_FILES_DIR = dir;
+  try {
+    assert.throws(() => loadLocalTestConfig(enabledEnv(), deps(JSON.stringify(manifest()))), LocalTestConfigError);
+    const state = loadLocalTestConfig(enabledEnv(), deps(JSON.stringify(manifest({ cmOrgId: 'org-project' }))));
+    assert.equal(state.enabled, true);
+    process.env.CBE_PROJECT_FILES_DIR = mkdtempSync(join(tmpdir(), 'rt338-bench-empty-'));
+    assert.equal(loadLocalTestConfig(enabledEnv(), deps(JSON.stringify(manifest()))).enabled, true);
+    assert.throws(() => loadLocalTestConfig(enabledEnv(), deps(JSON.stringify(manifest({ cmOrgId: 'org-project' })))), LocalTestConfigError);
+  } finally {
+    if (before === undefined) delete process.env.CBE_PROJECT_FILES_DIR; else process.env.CBE_PROJECT_FILES_DIR = before;
+  }
+});

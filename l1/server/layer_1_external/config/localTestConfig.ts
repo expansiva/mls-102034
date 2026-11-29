@@ -2,6 +2,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { hasDeclaredProjectMode, isTestMode, readProjectMode } from '/_102034_/l1/server/layer_1_external/config/projectMode.js';
+import { projectOrganizationOf } from '/_102034_/l1/server/layer_1_external/cbe/projectOrganization.js';
 import { readProjectsConfig } from '/_102034_/l1/server/layer_1_external/config/projectConfig.js';
 
 /** Aliases provisioned by the lima bench. Browser-supplied MDM or cm ids are not a lookup key. */
@@ -173,7 +174,9 @@ function parseManifest(raw: unknown, projectId: string): LocalTestConfig {
   if (!organizationKey || !companyMdmId || !cmOrgId || !cmTarget || !storagePrefix) {
     fail('local test session manifest is invalid');
   }
-  if (cmOrgId !== `runtime-test:${projectId}`) fail('local test session manifest is invalid');
+  // With a project file the bench uses the project's organization (app, bench and cm share it); without one, the legacy id.
+  const projectOrg = projectOrganizationOf(Number(projectId));
+  if (cmOrgId !== (projectOrg?.id ?? `runtime-test:${projectId}`)) fail('local test session manifest is invalid');
   if (cmTarget !== CM_TARGET || storagePrefix !== STORAGE_PREFIX) fail('local test session manifest is invalid');
   if (Buffer.byteLength(cookieKey) < 32) fail('local test session manifest is invalid');
 

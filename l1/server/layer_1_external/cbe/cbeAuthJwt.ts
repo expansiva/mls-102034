@@ -9,6 +9,7 @@
 // (rollback = env change + pm2 restart, no deploy).
 
 import { createRemoteJWKSet, jwtVerify, errors as joseErrors, decodeJwt, type JWTPayload } from 'jose';
+import { logSessionRefused, projectOrganization } from '/_102034_/l1/server/layer_1_external/cbe/projectOrganization.js';
 
 export interface CollabAuthClaims extends JWTPayload {
   sub: string;
@@ -139,6 +140,12 @@ export function jwtSessionFromClaims(
   extra: Pick<JwtSession, 'newAccessToken'> = {},
 ): JwtSession | null {
   const orgId = activeOrganizationId(claims);
+  const project = projectOrganization();
+  // A session of another organization is anonymous: the app asks for the login again.
+  if (project && orgId !== project.id) {
+    logSessionRefused(project, orgId, claims.sub);
+    return null;
+  }
   if (!orgId) return null;
   return { email: claims.email, picture: claims.picture, orgId, ...extra };
 }
@@ -178,8 +185,10 @@ export async function resolveJwtSession(cauth: string, crefresh: string): Promis
     } catch {
       return {};
     }
-    let orgId: string | null;
-    try { orgId = activeOrganizationId(previous); } catch { return {}; }
+    let previousOrg: string | null;
+    try { previousOrg = activeOrganizationId(previous); } catch { return {}; }
+    // The project organization wins over "the previous one": the refresh asks for it.
+    const orgId = projectOrganization()?.id ?? previousOrg;
     if (!orgId) return {};
     const newAccessToken = await refreshAccessToken(crefresh, orgId);
     if (!newAccessToken) return {};

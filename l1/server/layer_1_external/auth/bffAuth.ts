@@ -13,6 +13,7 @@
 
 import { timingSafeEqual } from 'node:crypto';
 import { createRemoteJWKSet, jwtVerify, errors as joseErrors, decodeJwt, type JWTPayload } from 'jose';
+import { logSessionRefused, projectOrganization } from '/_102034_/l1/server/layer_1_external/cbe/projectOrganization.js';
 import { activeOrganizationId, parseCookies, resolveJwtSession } from '/_102034_/l1/server/layer_1_external/cbe/cbeAuthJwt.js';
 import { localTestSessionFromHeaders } from '/_102034_/l1/server/layer_1_external/auth/localTestSession.js';
 import { isLocalTestNoAlpha } from '/_102034_/l1/server/layer_1_external/config/localTestConfig.js';
@@ -290,7 +291,13 @@ export async function resolveBffSession(
   }
   try {
     const claims = await verifyAccessToken(token);
-    if (!activeOrganizationId(claims)) throw new Error('organization selection required');
+    const tokenOrg = activeOrganizationId(claims);
+    if (!tokenOrg) throw new Error('organization selection required');
+    const project = projectOrganization();
+    if (project && tokenOrg !== project.id) {
+      logSessionRefused(project, tokenOrg, claims.sub);
+      throw new Error('organization is not the project one');
+    }
     return { claims, reject: false, reason: 'ok' };
   } catch {
     const cookies = parseCookies(Array.isArray(headers?.cookie) ? headers.cookie[0] : headers?.cookie);

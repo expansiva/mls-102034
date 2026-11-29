@@ -25,6 +25,7 @@ import {
   verifyAccessToken,
   type JwtSession,
 } from '/_102034_/l1/server/layer_1_external/cbe/cbeAuthJwt.js';
+import { logSessionRefused, projectOrganization, warnSessionOrganizationNotEnforced } from '/_102034_/l1/server/layer_1_external/cbe/projectOrganization.js';
 import { listSources, readSources, writeDecodedSources } from '/_102034_/l1/server/layer_1_external/cbe/cbeSources.js';
 import { decodeSourceInputs, partProblem, removeUploads, storePart, sweepExpiredUploads } from '/_102034_/l1/server/layer_1_external/cbe/cbeUploads.js';
 import { EXEC_ROUTE_OPTIONS } from '/_102034_/l1/server/layer_1_external/cbe/cbeExecLimit.js';
@@ -359,24 +360,39 @@ async function handleAuthSession(body: CbeRequestAuthSession, reply: FastifyRepl
   try {
     const claims = await verifyAccessToken(accessToken);
     const currentOrg = activeOrganizationId(claims);
-    const requestedOrg = typeof body.org_id === 'string' ? body.org_id.trim() : '';
-    if (!currentOrg && !requestedOrg) {
-      reply.code(409).header('set-cookie', clearedAuthCookies()).send({
-        statusCode: 409,
-        code: 'ORG_SELECTION_REQUIRED',
-        msg: 'Select an organization for this session',
-        orgs: availableOrganizations(claims),
-      });
-      return;
+    const project = projectOrganization();
+    let selectedToken: string | null;
+    let selectedClaims = claims;
+    if (project) {
+      // One organization per VM: the session always opens in the project's. The body's org_id is ignored.
+      selectedToken = currentOrg === project.id ? accessToken : await selectOrganization(accessToken, claims, project.id);
+      if (!selectedToken) {
+        logSessionRefused(project, currentOrg, claims.sub);
+        reply.code(403).header('set-cookie', clearedAuthCookies()).send({ statusCode: 403, code: 'ORG_NOT_MEMBER', orgName: project.name, msg: 'No login in this organization' });
+        return;
+      }
+      if (selectedToken !== accessToken) selectedClaims = await verifyAccessToken(selectedToken);
+    } else {
+      warnSessionOrganizationNotEnforced();
+      const requestedOrg = typeof body.org_id === 'string' ? body.org_id.trim() : '';
+      if (!currentOrg && !requestedOrg) {
+        reply.code(409).header('set-cookie', clearedAuthCookies()).send({
+          statusCode: 409,
+          code: 'ORG_SELECTION_REQUIRED',
+          msg: 'Select an organization for this session',
+          orgs: availableOrganizations(claims),
+        });
+        return;
+      }
+      selectedToken = requestedOrg
+        ? await selectOrganization(accessToken, claims, requestedOrg)
+        : accessToken;
+      if (!selectedToken) {
+        reply.code(CBE_HTTP_UNAUTHORIZED).header('set-cookie', clearedAuthCookies()).send({ statusCode: CBE_HTTP_UNAUTHORIZED, code: 'ORG_SELECTION_DENIED', msg: 'Organization selection was not authorized' });
+        return;
+      }
+      if (requestedOrg) selectedClaims = await verifyAccessToken(selectedToken);
     }
-    const selectedToken = requestedOrg
-      ? await selectOrganization(accessToken, claims, requestedOrg)
-      : accessToken;
-    if (!selectedToken) {
-      reply.code(CBE_HTTP_UNAUTHORIZED).header('set-cookie', clearedAuthCookies()).send({ statusCode: CBE_HTTP_UNAUTHORIZED, code: 'ORG_SELECTION_DENIED', msg: 'Organization selection was not authorized' });
-      return;
-    }
-    const selectedClaims = requestedOrg ? await verifyAccessToken(selectedToken) : claims;
     const cookies = [
       sessionCookie('cauth', selectedToken, { httpOnly: true, maxAgeMs: THIRTY_DAYS_MS }),
       // loginUser here too, so the UI unlocks without waiting for the next login call.
