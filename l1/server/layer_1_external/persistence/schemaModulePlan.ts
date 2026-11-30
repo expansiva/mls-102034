@@ -20,6 +20,8 @@ export interface MigrationReportRebuiltModule {
 }
 
 export interface MigrationReportSummary {
+  /** rt348: modules migrated in place (rows kept). */
+  migrated?: Array<{ moduleId: string; steps: string[]; orphanColumns: string[] }>;
   rebuilt: MigrationReportRebuiltModule[];
   untouched: string[];
   removed: string[];
@@ -150,6 +152,11 @@ export function formatMigrationReport(summary: MigrationReportSummary): string {
   ];
   if (summary.orphans) {
     lines.push(`[migrate] órfãs (não apagadas): ${formatModuleList(summary.orphans)}`);
+  }
+  if (summary.migrated && summary.migrated.length > 0) {
+    lines.push(`[migrate] migrados no lugar (linhas mantidas): ${summary.migrated.map((item) => `${item.moduleId} (${item.steps.length} passos)`).join(', ')}`);
+    const orphanColumns = summary.migrated.flatMap((item) => item.orphanColumns);
+    if (orphanColumns.length > 0) lines.push(`[migrate] colunas órfãs (mantidas, com os dados): ${orphanColumns.join(', ')}`);
   }
   lines.push('[migrate] migração real (preservar dados ao mudar esquema): ainda não existe');
   return lines.join('\n');

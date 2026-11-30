@@ -36,6 +36,14 @@ import {
   type ModuleRebuildMode,
   type ModuleRebuildPlan,
 } from '/_102034_/l1/server/layer_1_external/persistence/schemaModulePlan.js';
+import {
+  describeMigrationStep,
+  parseIndexDef,
+  planModuleMigration,
+  type ExistingTable,
+  type MigrationStep,
+  type NextTable,
+} from '/_102034_/l1/server/layer_1_external/persistence/schemaMigrationPlan.js';
 import { applySeedRows } from '/_102034_/l1/server/layer_1_external/persistence/seedApplier.js';
 import { selectEligibleSeedRows } from '/_102034_/l1/server/layer_1_external/persistence/seedPolicy.js';
 
@@ -148,6 +156,8 @@ export interface SchemaBootstrapReport {
   removed: string[];
   mode: ModuleRebuildMode;
   orphans: string[];
+  /** rt348: modules whose tables were migrated in place (rows kept) instead of recreated. */
+  migrated?: Array<{ moduleId: string; tableNames: string[]; steps: string[]; orphanColumns: string[] }>;
 }
 
 export interface SchemaBootstrapResult {
@@ -227,6 +237,11 @@ export function moduleResetBlockReason(input: {
   dependents: CascadeDependent[];
   registryViews: readonly string[];
   incrementalMode: ModuleRebuildMode;
+  /**
+   * rt348: what the incremental plan has pending. A module that the publish could not migrate stays pending; the explicit
+   * reset of THAT module is how the user decides to recreate it, so it is not "another module".
+   */
+  pending?: { rebuild: readonly string[]; removed: readonly string[] };
 }): string | null {
   const refused = (why: string): string => `[bootstrapSchema] forceModules refused before schema write: ${why}`;
   const { moduleId } = input;
@@ -260,7 +275,12 @@ export function moduleResetBlockReason(input: {
     return refused(`objects outside module '${moduleId}' depend on it and would be dropped (${stray.join(', ')})`);
   }
   if (input.incrementalMode !== 'none' && input.incrementalMode !== 'recordOnly') {
-    return refused(`another module has a pending migration (plan ${input.incrementalMode}); migrate first`);
+    const onlyThisModule = input.pending !== undefined
+      && input.pending.removed.length === 0
+      && input.pending.rebuild.every((pendingId) => pendingId === moduleId);
+    if (!onlyThisModule) {
+      return refused(`another module has a pending migration (plan ${input.incrementalMode}); migrate first`);
+    }
   }
   return null;
 }
@@ -660,6 +680,241 @@ async function rebuildPostgresSchema(
   return { timescaleAvailable, orphans, createdTables: orderedDefinitions };
 }
 
+// --- rt348: migrate the tables of a module in place ------------------------------------------------------
+
+/** A module that could not be migrated. Its transaction was rolled back: the module is exactly as it was, with the old hash. */
+export class ModuleMigrationError extends Error {
+  readonly moduleId: string;
+  readonly table: string;
+  readonly column: string | undefined;
+  readonly code: string | undefined;
+
+  constructor(input: { moduleId: string; table: string; column?: string; code?: string; detail: string }) {
+    const where = input.column ? `${input.table}.${input.column}` : input.table;
+    super(`[schema] module '${input.moduleId}' not migrated, left intact: ${where}: ${input.detail}${input.code ? ` (${input.code})` : ''}`);
+    this.name = 'ModuleMigrationError';
+    this.moduleId = input.moduleId;
+    this.table = input.table;
+    this.column = input.column;
+    this.code = input.code;
+  }
+}
+
+/** What a Postgres error means for a step, never with the value of a row (the message of `22P02` carries it). */
+const PG_FAILURE_TEXT: Record<string, string> = {
+  '22P02': 'a value cannot be cast to the new type',
+  '22003': 'a value is out of range for the new type',
+  '22001': 'a value is too long for the new type',
+  '42804': 'the column cannot be cast to the new type',
+  '23502': 'the column has null values',
+  '23505': 'duplicate values exist',
+};
+
+function stepSql(step: MigrationStep): string | null {
+  const table = quoteIdentifier(step.table);
+  switch (step.kind) {
+    case 'createTable':
+    case 'orphanColumn':
+      return null;
+    case 'addColumn': {
+      const { column } = step;
+      const notNull = column.nullable === true ? '' : ' NOT NULL';
+      const withDefault = column.defaultSql ? ` DEFAULT ${column.defaultSql}` : '';
+      return `ALTER TABLE ${table} ADD COLUMN ${quoteIdentifier(column.name)} ${column.postgresType}${notNull}${withDefault}`;
+    }
+    case 'alterType':
+      return `ALTER TABLE ${table} ALTER COLUMN ${quoteIdentifier(step.column)} TYPE ${step.to} USING ${quoteIdentifier(step.column)}::${step.to}`;
+    case 'dropNotNull':
+      return `ALTER TABLE ${table} ALTER COLUMN ${quoteIdentifier(step.column)} DROP NOT NULL`;
+    case 'setNotNull':
+      return `ALTER TABLE ${table} ALTER COLUMN ${quoteIdentifier(step.column)} SET NOT NULL`;
+    case 'setDefault':
+      return `ALTER TABLE ${table} ALTER COLUMN ${quoteIdentifier(step.column)} SET DEFAULT ${step.defaultSql}`;
+    case 'dropDefault':
+      return `ALTER TABLE ${table} ALTER COLUMN ${quoteIdentifier(step.column)} DROP DEFAULT`;
+    case 'dropIndex':
+      return `DROP INDEX IF EXISTS ${quoteIdentifier(step.index)}`;
+    case 'createIndex': {
+      const where = step.where ? ` WHERE ${step.where}` : '';
+      return `CREATE ${step.unique ? 'UNIQUE ' : ''}INDEX ${quoteIdentifier(step.index)} ON ${table} (${step.columns.map((column) => renderIndexColumn(column)).join(', ')})${where}`;
+    }
+  }
+}
+
+interface Queryable {
+  query<R = Record<string, unknown>>(sql: string, values?: unknown[]): Promise<{ rows: R[] }>;
+}
+
+/** What exists in the current schema for these physical table names, in the shape the plan compares. */
+export async function readExistingTables(db: Queryable, names: string[], timescaleAvailable: boolean): Promise<ExistingTable[]> {
+  if (names.length === 0) return [];
+  const columns = await db.query<{ table: string; name: string; type: string; nullable: boolean; def: string | null; unlogged: boolean }>(
+    `SELECT c.relname AS "table", a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type,
+            NOT a.attnotnull AS nullable, pg_get_expr(d.adbin, d.adrelid) AS def, c.relpersistence = 'u' AS unlogged
+       FROM pg_class c
+       JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = current_schema()
+       JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+       LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
+      WHERE c.relkind IN ('r', 'p') AND c.relname = ANY($1::text[])
+      ORDER BY c.relname, a.attnum`,
+    [names],
+  );
+  const keys = await db.query<{ table: string; name: string }>(
+    `SELECT c.relname AS "table", a.attname AS name
+       FROM pg_index i
+       JOIN pg_class c ON c.oid = i.indrelid
+       JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = current_schema()
+       JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord) ON true
+       JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum
+      WHERE i.indisprimary AND c.relname = ANY($1::text[])
+      ORDER BY c.relname, k.ord`,
+    [names],
+  );
+  const indexes = await db.query<{ table: string; name: string; def: string }>(
+    `SELECT c.relname AS "table", ic.relname AS name, pg_get_indexdef(i.indexrelid) AS def
+       FROM pg_index i
+       JOIN pg_class c ON c.oid = i.indrelid
+       JOIN pg_class ic ON ic.oid = i.indexrelid
+       JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = current_schema()
+      WHERE NOT i.indisprimary AND c.relname = ANY($1::text[])
+      ORDER BY c.relname, ic.relname`,
+    [names],
+  );
+  const hypertables = new Map<string, string>();
+  if (timescaleAvailable) {
+    const rows = await db.query<{ table: string; column: string }>(
+      `SELECT hypertable_name AS "table", column_name AS "column" FROM timescaledb_information.dimensions
+        WHERE hypertable_schema = current_schema() AND hypertable_name = ANY($1::text[]) AND dimension_number = 1`,
+      [names],
+    );
+    for (const row of rows.rows) hypertables.set(row.table, row.column);
+  }
+  const tables = new Map<string, ExistingTable>();
+  for (const row of columns.rows) {
+    const table = tables.get(row.table) ?? {
+      name: row.table, columns: [], primaryKey: [], unlogged: row.unlogged, hypertableTimeColumn: hypertables.get(row.table) ?? null, rowCount: 0, indexes: [],
+    };
+    table.columns.push({ name: row.name, type: row.type, nullable: row.nullable, defaultSql: row.def });
+    tables.set(row.table, table);
+  }
+  for (const row of keys.rows) tables.get(row.table)?.primaryKey.push(row.name);
+  for (const row of indexes.rows) {
+    const table = tables.get(row.table);
+    const parsed = parseIndexDef(row.def);
+    if (!table || !parsed) continue;
+    // The index Timescale makes on the time column of a hypertable is not ours: it is neither compared nor dropped.
+    if (table.hypertableTimeColumn && parsed.columns.length === 1 && parsed.columns[0] === `${table.hypertableTimeColumn.toLowerCase()} desc`) continue;
+    table.indexes.push({ name: row.name, ...parsed });
+  }
+  for (const table of tables.values()) {
+    const count = await db.query<{ n: string }>(`SELECT count(*)::text AS n FROM ${quoteIdentifier(table.name)}`);
+    table.rowCount = Number(count.rows[0]?.n ?? '0');
+  }
+  return [...tables.values()];
+}
+
+export interface ModuleMigrationOutcome {
+  moduleId: string;
+  tableNames: string[];
+  steps: string[];
+  orphanColumns: string[];
+  createdTables: ResolvedTableDefinition[];
+  /** True when the registry views were dropped inside the transaction: the caller applies them again. */
+  droppedViews: boolean;
+}
+
+/**
+ * One module, one transaction: read what exists, plan, apply every step. A stop of the plan, or a failure of Postgres in
+ * any step, rolls back and throws `ModuleMigrationError`: the module stays as it was, the hash is not written.
+ */
+export async function migrateModuleInPlace(
+  pool: Pool,
+  input: {
+    moduleId: string;
+    definitions: ResolvedTableDefinition[];
+    timescaleAvailable: boolean;
+    /** Drops the registry views through the client of the transaction; called only when a column type changes (a view blocks that). */
+    dropViews: (db: Queryable) => Promise<void>;
+  },
+): Promise<ModuleMigrationOutcome> {
+  const next: Array<ResolvedTableDefinition & NextTable> = input.definitions.map((definition) => sanitizeDefinitionIndexes(definition));
+  const client = await pool.connect();
+  let currentStep: MigrationStep | null = null;
+  try {
+    await client.query('BEGIN');
+    const existing = await readExistingTables(client, next.map((definition) => definition.tableName), input.timescaleAvailable);
+    if (!input.timescaleAvailable) {
+      // Without Timescale a hypertable was created as a plain table (see `rebuildPostgresSchema`): not a change.
+      for (const table of existing) {
+        table.hypertableTimeColumn = next.find((definition) => definition.tableName === table.name)?.timescale?.hypertable.timeColumn ?? null;
+      }
+    }
+    const plan = planModuleMigration(existing, next);
+    if (!plan.ok) {
+      throw new ModuleMigrationError({ moduleId: input.moduleId, table: plan.stop.table, column: plan.stop.column, detail: plan.stop.reason });
+    }
+    const outcome: ModuleMigrationOutcome = {
+      moduleId: input.moduleId, tableNames: next.map((definition) => definition.tableName).sort(), steps: [], orphanColumns: [], createdTables: [], droppedViews: false,
+    };
+    if (plan.steps.some((step) => step.kind === 'alterType')) {
+      await input.dropViews(client);
+      outcome.droppedViews = true;
+    }
+    for (const step of plan.steps) {
+      currentStep = step;
+      const action = describeMigrationStep(step);
+      if (step.kind === 'orphanColumn') {
+        outcome.orphanColumns.push(`${step.table}.${step.column}`);
+        console.warn(`[schema] migrate ${step.table}: ${action}`);
+        continue;
+      }
+      console.info(`[schema] migrate ${step.table}: ${action}`);
+      outcome.steps.push(`${step.table}: ${action}`);
+      if (step.kind === 'createTable') {
+        const definition = next.find((item) => item.tableName === step.table) as ResolvedTableDefinition;
+        await client.query(buildCreateTableSql(definition));
+        for (const indexSql of buildCreateIndexSql(definition)) await client.query(indexSql);
+        if (input.timescaleAvailable && definition.timescale?.hypertable) {
+          const { timeColumn, chunkTimeInterval } = definition.timescale.hypertable;
+          const intervalPart = chunkTimeInterval ? `, chunk_time_interval => INTERVAL '${chunkTimeInterval}'` : '';
+          await client.query('SAVEPOINT hypertable');
+          try {
+            await client.query(`SELECT create_hypertable($1::regclass, $2::name, if_not_exists => TRUE${intervalPart})`, [definition.tableName, timeColumn]);
+            await client.query('RELEASE SAVEPOINT hypertable');
+          } catch (error) {
+            await client.query('ROLLBACK TO SAVEPOINT hypertable');
+            console.warn(`[bootstrapSchema] create_hypertable failed for "${definition.tableName}" — kept as regular table:`, error instanceof Error ? error.message : error);
+          }
+        }
+        outcome.createdTables.push(definition);
+        continue;
+      }
+      const sql = stepSql(step);
+      if (sql) await client.query(sql);
+    }
+    currentStep = null;
+    await client.query('COMMIT');
+    return outcome;
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      // The connection is gone: Postgres rolled the transaction back with it.
+    }
+    if (error instanceof ModuleMigrationError) throw error;
+    const code = (error as { code?: string }).code;
+    const step = currentStep as MigrationStep | null;
+    if (step) {
+      const column = 'column' in step && typeof step.column === 'string' ? step.column : undefined;
+      const detail = `${describeMigrationStep(step)} failed${code && PG_FAILURE_TEXT[code] ? `: ${PG_FAILURE_TEXT[code]}` : ''}`;
+      throw new ModuleMigrationError({ moduleId: input.moduleId, table: step.table, ...(column ? { column } : {}), ...(code ? { code } : {}), detail });
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 function modulesOf(tables: { projectId: string; moduleId: string }[]): { projectId: string; moduleId: string }[] {
   const byModule = new Map<string, string>();
   for (const table of tables) {
@@ -801,6 +1056,84 @@ async function applyViewDefinitions(pool: Pool, input: { timescaleAvailable: boo
   }
 }
 
+/** Writes the hash of ONE module right after its commit, so a later module that stops does not undo it. */
+async function recordModuleHash(pool: Pool, key: string, hash: string): Promise<void> {
+  const parsed = parseStateKey(key);
+  if (!parsed) return;
+  const table = quoteIdentifier(SCHEMA_MODULE_STATE_TABLE);
+  await pool.query(`DELETE FROM ${table} WHERE project_id = $1 AND module_id = $2`, [parsed.projectId, parsed.moduleId]);
+  await pool.query(`INSERT INTO ${table} (project_id, module_id, hash) VALUES ($1, $2, $3)`, [parsed.projectId, parsed.moduleId, hash]);
+}
+
+/**
+ * The incremental publish (rt348): removed modules go as before (their tables are dropped), and each module whose hash
+ * changed is migrated in place, one transaction per module, in order. The first module that cannot be migrated throws and
+ * the ones after it are not touched: the modules already migrated stay migrated, each with its own new hash. One
+ * transaction for all would hold the ALTER locks of every module until the last one finishes and would throw away a good
+ * migration because of a bad one; a retry of the per-module version redoes only the modules whose hash still differs.
+ */
+async function migrateModulesInPlace(
+  env: AppEnv,
+  pool: Pool,
+  definitions: ResolvedTableDefinition[],
+  plan: ModuleRebuildPlan,
+  currentHashes: Map<string, string>,
+  snapshotId: string,
+  insertSnapshot: boolean,
+): Promise<{ orphans: string[]; createdTables: ResolvedTableDefinition[]; migrated: NonNullable<SchemaBootstrapReport['migrated']> }> {
+  const postgresDefinitions = definitions.filter((definition) => usesPostgres(definition));
+  const hasTimescale = definitions.some((definition) => definition.timescale?.hypertable);
+  const timescaleAvailable = hasTimescale ? await ensureTimescaleAvailable(pool) : false;
+  let orphans: string[] = [];
+  let viewsDropped = false;
+  if (plan.removed.length > 0) {
+    const removedOnly = await rebuildPostgresSchema(env, definitions, snapshotId, {
+      mode: 'modules', rebuildModules: [], removedModules: plan.removed, insertSnapshot: false,
+    });
+    orphans = removedOnly.orphans;
+    viewsDropped = true;
+  } else {
+    const existing = await pool.query<{ tablename: string }>("SELECT tablename FROM pg_tables WHERE schemaname = current_schema()");
+    const clientPrefixes = [...new Set(postgresDefinitions
+      .filter((definition) => definition.tableName !== definition.logicalTableName)
+      .map((definition) => projectTableNamespacePrefix(definition.projectId)))];
+    orphans = orphanNames(existing.rows.map((row) => row.tablename), postgresDefinitions, () => false, clientPrefixes);
+  }
+
+  const viewDefs = await loadViewDefinitions();
+  const dropRegistryViews = async (db: Queryable): Promise<void> => {
+    const names = viewDefs.map((view) => view.viewName);
+    if (names.length === 0) return;
+    const views = await db.query<{ name: string; kind: string }>(
+      "SELECT c.relname AS name, c.relkind AS kind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = current_schema() WHERE c.relkind IN ('v', 'm') AND c.relname = ANY($1::text[])",
+      [names],
+    );
+    for (const view of views.rows) {
+      await db.query(`DROP ${view.kind === 'm' ? 'MATERIALIZED VIEW' : 'VIEW'} IF EXISTS ${quoteIdentifier(view.name)} CASCADE`);
+    }
+  };
+
+  const createdTables: ResolvedTableDefinition[] = [];
+  const migrated: NonNullable<SchemaBootstrapReport['migrated']> = [];
+  for (const moduleId of plan.rebuild) {
+    const moduleDefinitions = postgresDefinitions.filter((definition) => definition.moduleId === moduleId);
+    const outcome = await migrateModuleInPlace(pool, { moduleId, definitions: moduleDefinitions, timescaleAvailable, dropViews: dropRegistryViews });
+    const key = [...currentHashes.keys()].find((candidate) => parseStateKey(candidate)?.moduleId === moduleId);
+    if (key) await recordModuleHash(pool, key, currentHashes.get(key) as string);
+    createdTables.push(...outcome.createdTables);
+    viewsDropped = viewsDropped || outcome.droppedViews;
+    migrated.push({ moduleId, tableNames: outcome.tableNames, steps: outcome.steps, orphanColumns: outcome.orphanColumns });
+  }
+  if (insertSnapshot) {
+    await pool.query(
+      'INSERT INTO "_schema_migrations" ("id") VALUES ($1) ON CONFLICT ("id") DO UPDATE SET "applied_at" = NOW()',
+      [snapshotId],
+    );
+  }
+  if (viewsDropped) await applyViewDefinitions(pool, { timescaleAvailable });
+  return { orphans, createdTables, migrated };
+}
+
 export async function bootstrapSchema(
   env: AppEnv,
   input?: {
@@ -863,6 +1196,7 @@ export async function bootstrapSchema(
       dependents: await readCascadeDependents(pool),
       registryViews: (await loadViewDefinitions()).map((view) => view.viewName),
       incrementalMode: incremental.mode,
+      pending: { rebuild: incremental.rebuild, removed: incremental.removed },
     });
     if (block) {
       throw new Error(block);
@@ -877,6 +1211,10 @@ export async function bootstrapSchema(
 
   let orphans: string[] = [];
   let createdTables: ResolvedTableDefinition[] = [];
+  let migrated: NonNullable<SchemaBootstrapReport['migrated']> = [];
+  // rt348: a module whose hash changed on the incremental path is migrated in place. The explicit reset
+  // (`forceRebuild`, `forceModules`) and the first/platform rebuild (`full`) keep dropping and recreating.
+  const inPlace = plan.mode === 'modules' && !forceModules && !forceRebuild;
   if (plan.mode === 'none') {
     console.info(`[bootstrapSchema] schema unchanged (${snapshot.id}); skipping rebuild`);
   } else if (plan.mode === 'recordOnly') {
@@ -899,16 +1237,23 @@ export async function bootstrapSchema(
         `[bootstrapSchema] module state changed (rebuild: ${plan.rebuild.join(', ')}; removed: ${removed}); rebuilding only those`,
       );
     }
-    const rebuilt = await rebuildPostgresSchema(env, definitions, snapshot.id, {
-      mode: plan.mode === 'full' ? 'full' : 'modules',
-      rebuildModules: plan.rebuild,
-      removedModules: plan.removed,
-      insertSnapshot: forceRebuild || lastSnapshotId !== snapshot.id,
-    });
-    orphans = rebuilt.orphans;
-    createdTables = rebuilt.createdTables;
-    if (plan.rebuild.length > 0 || plan.removed.length > 0) {
-      await applyViewDefinitions(pool, { timescaleAvailable: rebuilt.timescaleAvailable });
+    if (inPlace) {
+      const outcome = await migrateModulesInPlace(env, pool, definitions, plan, currentHashes, snapshot.id, lastSnapshotId !== snapshot.id);
+      orphans = outcome.orphans;
+      createdTables = outcome.createdTables;
+      migrated = outcome.migrated;
+    } else {
+      const rebuilt = await rebuildPostgresSchema(env, definitions, snapshot.id, {
+        mode: plan.mode === 'full' ? 'full' : 'modules',
+        rebuildModules: plan.rebuild,
+        removedModules: plan.removed,
+        insertSnapshot: forceRebuild || lastSnapshotId !== snapshot.id,
+      });
+      orphans = rebuilt.orphans;
+      createdTables = rebuilt.createdTables;
+      if (plan.rebuild.length > 0 || plan.removed.length > 0) {
+        await applyViewDefinitions(pool, { timescaleAvailable: rebuilt.timescaleAvailable });
+      }
     }
     await writeModuleState(pool, currentHashes, ownProjects);
   }
@@ -937,11 +1282,12 @@ export async function bootstrapSchema(
     postgresTableCount: definitions.filter((definition) => usesPostgres(definition)).length,
     dynamoTableCount,
     report: {
-      rebuilt: rebuiltSummary(env, definitions, plan.rebuild),
+      rebuilt: inPlace ? [] : rebuiltSummary(env, definitions, plan.rebuild),
       untouched: plan.untouched,
       removed: plan.removed,
       mode: plan.mode,
       orphans,
+      ...(migrated.length > 0 ? { migrated } : {}),
     },
   };
 }

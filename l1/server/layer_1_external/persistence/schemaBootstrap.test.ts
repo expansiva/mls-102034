@@ -648,6 +648,13 @@ test('moduleResetBlockReason refuses when another module has a pending migration
   }
 });
 
+test('rt348: the pending migration of the SAME module does not block its own reset, another module still does', () => {
+  const same = { ...resetBase, incrementalMode: 'modules' as const, pending: { rebuild: ['controleEstoque'], removed: [] as string[] } };
+  assert.equal(moduleResetBlockReason(same), null);
+  assert.match(moduleResetBlockReason({ ...same, pending: { rebuild: ['controleEstoque', 'comandaRestaurante'], removed: [] } }) ?? '', /pending migration/u);
+  assert.match(moduleResetBlockReason({ ...same, pending: { rebuild: ['controleEstoque'], removed: ['gone'] } }) ?? '', /pending migration/u);
+});
+
 test('forceModules is exactly one id and does not combine with forceRebuild', () => {
   assert.equal(forceModulesShapeReason(['controleEstoque'], false), null);
   assert.match(forceModulesShapeReason(['controleEstoque'], true) ?? '', /does not combine with forceRebuild/u);
