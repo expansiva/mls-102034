@@ -97,6 +97,10 @@ function send(reply: FastifyReply, status: number, body: { ok: boolean; message?
   reply.status(status).type('application/json; charset=utf-8').send(body);
 }
 
+function sendText(reply: FastifyReply, status: number, text: string): void {
+  reply.status(status).type('text/plain; charset=utf-8').send(text);
+}
+
 export function registerExternalHookRoutes(app: FastifyInstance, deps: ExternalHookDeps = productionDeps()): void {
   app.register((scope, _options, done) => {
     scope.removeAllContentTypeParsers();
@@ -124,7 +128,8 @@ export function registerExternalHookRoutes(app: FastifyInstance, deps: ExternalH
         query: request.query as Record<string, unknown>,
         remoteAddress: clientAddress(request.ip ?? '', headerMap(request.headers)['x-forwarded-for']),
       }, deps);
-      send(reply, result.status, result.body);
+      if (result.text !== undefined) sendText(reply, result.status, result.text);
+      else send(reply, result.status, result.body);
     });
     done();
   });

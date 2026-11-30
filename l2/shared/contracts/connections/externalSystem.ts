@@ -97,11 +97,23 @@ export interface ExternalCallOperation extends ExternalOperationBase {
 /** Where the identifier of a notice is read from, so the same notice is not delivered twice. */
 export type ExternalNoticeId = { header: string } | { jsonPointer: string };
 
+/** The text of a setup check the sender makes on the address (e.g. a URL verification) and the text that answers it. */
+export interface ExternalServeHandshake {
+  when: { jsonPointer: string; equals: string };
+  reply: { jsonPointer: string };
+}
+
 export interface ExternalServeOperation extends ExternalOperationBase {
   direction: 'serve';
   verify?: ExternalVerify;
   /** Without it the platform cannot tell a repeated notice and does not deduplicate. */
   noticeId?: ExternalNoticeId;
+  /**
+   * A setup check the sender makes on the address (e.g. a URL verification): when the body matches `when`, the
+   * platform answers 200 with the value at `reply.jsonPointer` as text/plain, after the signature check, and does
+   * not deliver it to the module nor count it as a notice.
+   */
+  handshake?: ExternalServeHandshake;
 }
 
 export type ExternalOperation = ExternalCallOperation | ExternalServeOperation;
@@ -269,6 +281,39 @@ function noticeIdProblems(noticeId: unknown, index: number): ExternalDeclaration
   return [];
 }
 
+const HANDSHAKE_EQUALS_MAX = 200;
+
+function handshakeProblems(handshake: unknown, index: number): ExternalDeclarationProblem[] {
+  const where = `operations[${index}] handshake`;
+  if (!isRecord(handshake)) return [problem(`${where} is not an object`)];
+  const found: ExternalDeclarationProblem[] = [];
+  for (const key of Object.keys(handshake)) {
+    if (key !== 'when' && key !== 'reply') found.push(problem(`${where}.${key} is not allowed`));
+  }
+  const pointerProblem = (field: string, value: unknown): void => {
+    if (typeof value !== 'string' || !value.startsWith('/')) found.push(problem(`${where}.${field}.jsonPointer must be a text that starts with /`));
+  };
+  const { when, reply } = handshake;
+  if (!isRecord(when)) found.push(problem(`${where}.when is not an object`));
+  else {
+    for (const key of Object.keys(when)) {
+      if (key !== 'jsonPointer' && key !== 'equals') found.push(problem(`${where}.when.${key} is not allowed`));
+    }
+    pointerProblem('when', when.jsonPointer);
+    if (typeof when.equals !== 'string' || when.equals.length === 0 || when.equals.length > HANDSHAKE_EQUALS_MAX) {
+      found.push(problem(`${where}.when.equals must be a non-empty text of at most ${HANDSHAKE_EQUALS_MAX} characters`));
+    }
+  }
+  if (!isRecord(reply)) found.push(problem(`${where}.reply is not an object`));
+  else {
+    for (const key of Object.keys(reply)) {
+      if (key !== 'jsonPointer') found.push(problem(`${where}.reply.${key} is not allowed`));
+    }
+    pointerProblem('reply', reply.jsonPointer);
+  }
+  return found;
+}
+
 /**
  * Lists every problem in a declaration. Never throws.
  */
@@ -349,9 +394,11 @@ export function validateExternalSystemDeclaration(value: unknown): ExternalDecla
         if (uses.inputSecrets !== undefined) found.push(...inputSecretsProblems(uses.inputSecrets, index));
       }
       if (item.reply !== 'now') found.push(problem(`operations[${index}] call reply is not now`));
+      if (item.handshake !== undefined) found.push(problem(`operations[${index}] handshake is only for serve operations`));
     } else if (item.direction === 'serve') {
       if (item.verify !== undefined) found.push(...verifyProblems(item.verify, index, byId));
       if (item.noticeId !== undefined) found.push(...noticeIdProblems(item.noticeId, index));
+      if (item.handshake !== undefined) found.push(...handshakeProblems(item.handshake, index));
     } else {
       found.push(problem(`operations[${index}] direction is not call or serve`));
     }

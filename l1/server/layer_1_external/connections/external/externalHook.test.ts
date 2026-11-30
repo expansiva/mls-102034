@@ -535,4 +535,89 @@ describe('external hook', () => {
     assert.equal(thrown.status, 503);
     assert.deepEqual(forgotten, ['n-exc']);
   });
+
+  it('rt344: the URL verification of the Slack is answered with the challenge as text, after the signature, without delivery', async () => {
+    const slack: ExternalSystemDeclaration = {
+      ...declaration,
+      operations: [{
+        operationId: 'receive',
+        direction: 'serve',
+        kind: 'command',
+        description: 'Accept an event.',
+        inputType: 'In',
+        outputType: 'Out',
+        verify: {
+          scheme: 'hmac',
+          algorithm: 'sha256',
+          secret: 'signingKey',
+          signature: { header: 'x-slack-signature', prefix: 'v0=', encoding: 'hex' },
+          signed: [{ literal: 'v0' }, { header: 'x-slack-request-timestamp' }, 'body'],
+          separator: ':',
+          timestamp: { header: 'x-slack-request-timestamp', toleranceSeconds: 300 },
+        },
+        noticeId: { jsonPointer: '/event_id' },
+        handshake: { when: { jsonPointer: '/type', equals: 'url_verification' }, reply: { jsonPointer: '/challenge' } },
+      }],
+    };
+    const timestamp = String(Math.floor(WHEN.getTime() / 1000));
+    const signed = (body: string, key = SECRET): Record<string, string> => ({
+      'content-type': 'application/json',
+      'x-slack-request-timestamp': timestamp,
+      'x-slack-signature': `v0=${createHmac('sha256', key).update(`v0:${timestamp}:${body}`).digest('hex')}`,
+    });
+    const calls: string[] = [];
+    const records: ExternalCallRow[] = [];
+    const deps: ExternalHookDeps = {
+      declarationOf: async () => slack,
+      secretOf: async () => SECRET,
+      seen: async () => { calls.push('seen'); return true; },
+      forget: async () => undefined,
+      organizationOf: () => { calls.push('organization'); return 'org-1'; },
+      record: async (row) => { records.push(row); },
+      deliver: async () => { calls.push('deliver'); return { ok: true, output: {} }; },
+      now: () => WHEN,
+      allow: () => true,
+      log: () => undefined,
+    };
+    const app = Fastify({ logger: false });
+    registerExternalHookRoutes(app, deps);
+    const url = `/hook/${PROJECT}/${MODULE}/${SYSTEM}/receive`;
+    const post = (payload: string, headers: Record<string, string>) => app.inject({ method: 'POST', url, headers, payload });
+
+    const challenge = JSON.stringify({ token: 'x', challenge: '3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P', type: 'url_verification' });
+    const ok = await post(challenge, signed(challenge));
+    assert.equal(ok.statusCode, 200);
+    assert.match(String(ok.headers['content-type']), /^text\/plain/u);
+    assert.equal(ok.body, '3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P');
+    assert.deepEqual(calls, []);
+    assert.equal(records.at(-1)?.outcome, 'handshake');
+    assert.equal(records.at(-1)?.httpStatus, 200);
+
+    const forged = await post(challenge, signed(challenge, 'other-key'));
+    assert.equal(forged.statusCode, 401);
+    assert.ok(!forged.body.includes('3eZbrw1a'));
+
+    const event = JSON.stringify({ type: 'event_callback', event_id: 'Ev1', challenge: 'not-a-handshake' });
+    const normal = await post(event, signed(event));
+    assert.equal(normal.statusCode, 200);
+    assert.match(String(normal.headers['content-type']), /^application\/json/u);
+    assert.deepEqual(calls, ['organization', 'seen', 'deliver']);
+
+    for (const bad of [
+      { type: 'url_verification' },
+      { type: 'url_verification', challenge: 7 },
+      { type: 'url_verification', challenge: '' },
+      { type: 'url_verification', challenge: 'c'.repeat(1025) },
+    ]) {
+      const body = JSON.stringify(bad);
+      const refused = await post(body, signed(body));
+      assert.equal(refused.statusCode, 400);
+      assert.deepEqual(JSON.parse(refused.body), { ok: false, message: 'invalid' });
+    }
+    assert.deepEqual(calls, ['organization', 'seen', 'deliver']);
+
+    const notJson = 'type=url_verification';
+    assert.equal((await post(notJson, { ...signed(notJson), 'content-type': 'text/plain' })).statusCode, 401);
+    await app.close();
+  });
 });

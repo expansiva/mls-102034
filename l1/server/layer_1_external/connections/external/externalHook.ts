@@ -8,7 +8,7 @@ import type { ConnectionResult } from '/_102034_/l2/shared/contracts/connections
 import type { ConnectionServeInput } from '/_102034_/l1/workflow/connectionServe.js';
 import type { ExternalCallRow, ExternalNoticeKey } from '/_102034_/l1/server/layer_1_external/connections/external/externalCallStore.js';
 import type { ExternalRef } from '/_102034_/l1/server/layer_1_external/connections/external/sendExternal.js';
-import type { ExternalNoticeId, ExternalServeOperation, ExternalSystemDeclaration } from '/_102034_/l2/shared/contracts/connections/externalSystem.js';
+import type { ExternalNoticeId, ExternalServeHandshake, ExternalServeOperation, ExternalSystemDeclaration } from '/_102034_/l2/shared/contracts/connections/externalSystem.js';
 import { verifyExternalNotice } from '/_102034_/l1/server/layer_1_external/connections/external/verifyNotice.js';
 
 /** Exact public path. No login. */
@@ -79,10 +79,10 @@ export interface ExternalHookRequest {
   query?: Record<string, unknown>;
 }
 
-export interface ExternalHookResponse {
-  status: number;
-  body: { ok: boolean; message?: string };
-}
+/** A JSON answer (`body`) or, for a handshake, the plain text the sender expects back (`text`). */
+export type ExternalHookResponse =
+  | { status: number; body: { ok: boolean; message?: string }; text?: undefined }
+  | { status: number; text: string; body?: undefined };
 
 const RATE_MAX_KEYS = 10_000;
 
@@ -130,14 +130,10 @@ function headerOf(headers: Record<string, string>, name: string): string | undef
   return undefined;
 }
 
-function jsonPointer(rawBody: Buffer, pointer: string): string | undefined {
+/** Reads the value at a JSON pointer of an already parsed body. */
+function valueAt(parsed: unknown, pointer: string): unknown {
   if (!pointer.startsWith('/')) return undefined;
-  let value: unknown;
-  try {
-    value = JSON.parse(rawBody.toString('utf8')) as unknown;
-  } catch {
-    return undefined;
-  }
+  let value = parsed;
   const parts = pointer.length === 1
     ? []
     : pointer.slice(1).split('/').map((part) => part.replaceAll('~1', '/').replaceAll('~0', '~'));
@@ -150,10 +146,36 @@ function jsonPointer(rawBody: Buffer, pointer: string): string | undefined {
     if (value === null || typeof value !== 'object' || !Object.hasOwn(value, part)) return undefined;
     value = (value as Record<string, unknown>)[part];
   }
+  return value;
+}
+
+function jsonPointer(rawBody: Buffer, pointer: string): string | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawBody.toString('utf8')) as unknown;
+  } catch {
+    return undefined;
+  }
+  const value = valueAt(parsed, pointer);
   // The Telegram names each notice by `update_id`, a number: a safe integer becomes its text. Anything else that is not a
   // plain non-empty text (a fraction, a boolean, an object, null) is still "no identifier".
   if (typeof value === 'number' && Number.isSafeInteger(value)) return String(value);
   return typeof value === 'string' && value !== '' ? value : undefined;
+}
+
+const HANDSHAKE_REPLY_MAX = 1024;
+
+/** `undefined`: not a handshake. Otherwise the text to answer (`reply`) or `null` when the notice is a handshake but has no usable reply. */
+function handshakeReply(handshake: ExternalServeHandshake, rawBody: Buffer): string | null | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawBody.toString('utf8')) as unknown;
+  } catch {
+    return undefined;
+  }
+  if (valueAt(parsed, handshake.when.jsonPointer) !== handshake.when.equals) return undefined;
+  const reply = valueAt(parsed, handshake.reply.jsonPointer);
+  return typeof reply === 'string' && reply.length >= 1 && reply.length <= HANDSHAKE_REPLY_MAX ? reply : null;
 }
 
 function noticeKey(noticeId: ExternalNoticeId, rawBody: Buffer, headers: Record<string, string>): string | undefined {
@@ -258,6 +280,15 @@ export async function handleExternalHook(request: ExternalHookRequest, deps: Ext
   const checked = verifyExternalNotice(serve.verify, { rawBody, headers, receivedAt: now }, secret);
   if (!checked.ok) {
     return answer(deps, target, now, rawBody.length, 401, checked.reason, 'unauthorized', null);
+  }
+
+  if (serve.handshake) {
+    const reply = handshakeReply(serve.handshake, rawBody);
+    if (reply === null) return answer(deps, target, now, rawBody.length, 400, 'invalid', 'invalid', null);
+    if (reply !== undefined) {
+      const recorded = await answer(deps, target, now, rawBody.length, 200, 'handshake', undefined, null);
+      return { status: recorded.status, text: reply };
+    }
   }
 
   const organizationId = deps.organizationOf(target.projectId);
