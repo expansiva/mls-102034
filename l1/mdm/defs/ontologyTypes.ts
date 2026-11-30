@@ -191,7 +191,9 @@ export interface DataFamilyOntology {
 
 type ScalarOf<K extends MdmScalarKind> =
   K extends 'string' | 'text' | 'date' | 'timestamp' | 'uuid' ? string
-  : K extends 'integer' | 'number' | 'money' ? number
+  : K extends 'integer' | 'number' ? number
+  // money is an exact decimal TEXT ("12.30"), never a float: the arithmetic is `/_102034_/l2/shared/money.js` (rt347)
+  : K extends 'money' ? string
   : K extends 'boolean' ? boolean
   : never;
 
