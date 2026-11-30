@@ -177,10 +177,10 @@ async function scenario(
     writeWorkspace(workspace, v1);
     const first = await runChild(workspace, databaseUrl);
     assert.equal(first.code, 0, first.stderr || first.stdout);
-    await seed(db);
     const hashBefore = (await db.query<{ hash: string }>("SELECT hash FROM _schema_module_state WHERE module_id = 'alpha'")).rows[0]?.hash ?? '';
     const oidBefore = (await db.query<{ oid: string }>('SELECT c.oid::text AS oid FROM pg_class c WHERE c.relname = $1', [TABLE])).rows[0]?.oid ?? '';
     assert.notEqual(hashBefore, '');
+    await seed(db);
     writeWorkspace(workspace, v2);
     const second = await runChild(workspace, databaseUrl);
     await check({ db, second, hashBefore, workspace, databaseUrl, oidBefore });
@@ -331,6 +331,37 @@ if (process.env.RT348_CHILD === '1') {
         assert.deepEqual((await db.query(`SELECT id, sku, qty FROM ${quote(TABLE)} ORDER BY id`)).rows, [{ id: 'a', sku: 'S1', qty: 5 }, { id: 'b', sku: 'S2', qty: 6 }]);
         const indexes = await db.query<{ indexname: string }>('SELECT indexname FROM pg_indexes WHERE tablename = $1 ORDER BY indexname', [TABLE]);
         assert.deepEqual(indexes.rows.map((row) => row.indexname), [`${TABLE}_pkey`, 'mls918348_alpha_item_qty', 'mls918348_alpha_item_sku']);
+      });
+  });
+
+  test('rt348 s4 proof: the automatic full rebuild refuses over data, and runs over an empty database', opts, async () => {
+    const v1: Fixture = { columns: `${TEXT_ID}, ${col('sku', 'TEXT')}` };
+    // the same module with one more column: another snapshot
+    const v2: Fixture = { columns: `${TEXT_ID}, ${col('sku', 'TEXT')}, ${col('note', 'TEXT', ', nullable: true')}` };
+    const forget = async (db: Client): Promise<void> => {
+      // the state of the client project is lost: what makes the plan `full`
+      await db.query(`DELETE FROM _schema_module_state WHERE project_id = '${projectId}'`);
+    };
+    await scenario('fullblock', v1,
+      async (db) => { await db.query(`INSERT INTO ${quote(TABLE)} VALUES ('a', 'S1-secret'), ('b', 'S2')`); await forget(db); },
+      v2,
+      async ({ db, second, oidBefore }) => {
+        assert.notEqual(second.code, 0);
+        const text = second.stderr + second.stdout;
+        assert.match(text, /automatic full rebuild refused before schema write: .*mls918348_alpha_item=2/u);
+        assert.equal(text.includes('S1-secret'), false, 'no value in the error');
+        assert.equal((await db.query(`SELECT 1 FROM ${quote(TABLE)}`)).rowCount, 2, 'nothing was dropped');
+        assert.equal(await oidOf(db), oidBefore);
+        assert.equal(await typeOf(db, 'note'), '', 'nothing was created');
+      });
+    await scenario('fullempty', v1,
+      async (db) => { await forget(db); },
+      v2,
+      async ({ db, second, oidBefore }) => {
+        assert.equal(second.code, 0, second.stderr || second.stdout);
+        assert.equal(second.payload?.mode, 'full');
+        assert.equal(await typeOf(db, 'note'), 'text', 'the table was recreated with the new column');
+        assert.notEqual(await oidOf(db), oidBefore, 'dropped and created: the explicit empty-database full still works');
       });
   });
 }

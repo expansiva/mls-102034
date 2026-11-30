@@ -1056,6 +1056,44 @@ async function applyViewDefinitions(pool: Pool, input: { timescaleAvailable: boo
   }
 }
 
+/** One table that an automatic full rebuild would drop, and how many rows it holds. */
+export interface RowCount {
+  table: string;
+  rows: number;
+}
+
+const FULL_BLOCK_LISTED = 20;
+
+/**
+ * rt348 s4: the automatic `full` plan (no client state recorded + a changed snapshot) drops every table of the registry,
+ * clients included. It may run only over an empty database. With rows anywhere it refuses BEFORE any DROP, naming the
+ * tables and how many rows each (never a value). `forceRebuild` is the explicit reset and does not ask this.
+ * `_schema_migrations` is the log of applied snapshots, not data: it is recreated and never counted.
+ */
+export function automaticFullRebuildBlockReason(counts: readonly RowCount[]): string | null {
+  const withRows = counts
+    .filter((entry) => entry.table !== SCHEMA_MIGRATIONS_TABLE && entry.rows > 0)
+    .sort((left, right) => left.table.localeCompare(right.table));
+  if (withRows.length === 0) return null;
+  const listed = withRows.slice(0, FULL_BLOCK_LISTED).map((entry) => `${entry.table}=${entry.rows}`).join(', ');
+  const more = withRows.length > FULL_BLOCK_LISTED ? `, and ${withRows.length - FULL_BLOCK_LISTED} more` : '';
+  return `[bootstrapSchema] automatic full rebuild refused before schema write: ${withRows.length} table(s) hold rows (${listed}${more}); nothing was changed. `
+    + 'The module state of the client projects is missing or does not match this database: restore it, or reset explicitly (forceRebuild, test modes only).';
+}
+
+/** Row counts of the existing tables that a full rebuild would drop. Reads only. */
+async function countRowsOfOwnedTables(pool: Pool, definitions: ResolvedTableDefinition[]): Promise<RowCount[]> {
+  const { isOwned } = ownedNamesFor(definitions, 'all', []);
+  const existing = await pool.query<{ tablename: string }>("SELECT tablename FROM pg_tables WHERE schemaname = 'public'");
+  const counts: RowCount[] = [];
+  for (const row of existing.rows) {
+    if (!isOwned(row.tablename) || row.tablename === SCHEMA_MIGRATIONS_TABLE) continue;
+    const count = await pool.query<{ n: string }>(`SELECT count(*)::text AS n FROM ${quoteIdentifier(row.tablename)}`);
+    counts.push({ table: row.tablename, rows: Number(count.rows[0]?.n ?? '0') });
+  }
+  return counts;
+}
+
 /** Writes the hash of ONE module right after its commit, so a later module that stops does not undo it. */
 async function recordModuleHash(pool: Pool, key: string, hash: string): Promise<void> {
   const parsed = parseStateKey(key);
@@ -1222,6 +1260,12 @@ export async function bootstrapSchema(
     console.info(`[bootstrapSchema] schema unchanged (${snapshot.id}); recording module state`);
     await writeModuleState(pool, currentHashes, ownProjects);
   } else {
+    if (plan.mode === 'full' && !forceRebuild && !forceModules) {
+      const block = automaticFullRebuildBlockReason(await countRowsOfOwnedTables(pool, definitions.filter((definition) => usesPostgres(definition))));
+      if (block) {
+        throw new Error(block);
+      }
+    }
     if (plan.mode === 'full') {
       if (forceRebuild) {
         console.info(`[bootstrapSchema] forceRebuild: rebuilding own scope (${plan.rebuild.join(', ') || '—'})`);

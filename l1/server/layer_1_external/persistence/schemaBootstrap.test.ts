@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import {
+  automaticFullRebuildBlockReason,
   bootstrapSchema,
   forceModulesShapeReason,
   forceRebuildBlockReason,
@@ -653,6 +654,25 @@ test('rt348: the pending migration of the SAME module does not block its own res
   assert.equal(moduleResetBlockReason(same), null);
   assert.match(moduleResetBlockReason({ ...same, pending: { rebuild: ['controleEstoque', 'comandaRestaurante'], removed: [] } }) ?? '', /pending migration/u);
   assert.match(moduleResetBlockReason({ ...same, pending: { rebuild: ['controleEstoque'], removed: ['gone'] } }) ?? '', /pending migration/u);
+});
+
+test('rt348 s4: the automatic full rebuild refuses when any table holds rows, listing tables and counts (never values)', () => {
+  assert.equal(automaticFullRebuildBlockReason([]), null);
+  assert.equal(automaticFullRebuildBlockReason([{ table: 'mdm_kv', rows: 0 }, { table: 'mls1_a_item', rows: 0 }]), null);
+  // the log of applied snapshots is not data
+  assert.equal(automaticFullRebuildBlockReason([{ table: '_schema_migrations', rows: 16 }]), null);
+  const reason = automaticFullRebuildBlockReason([
+    { table: 'mls102047_agents_tool', rows: 173 },
+    { table: 'mdm_kv', rows: 10 },
+    { table: 'mdm_tag', rows: 0 },
+    { table: '_schema_migrations', rows: 16 },
+  ]) ?? '';
+  assert.match(reason, /automatic full rebuild refused before schema write: 2 table\(s\) hold rows \(mdm_kv=10, mls102047_agents_tool=173\); nothing was changed/u);
+  assert.equal(reason.includes('mdm_tag'), false);
+  assert.equal(reason.includes('_schema_migrations'), false);
+  const many = automaticFullRebuildBlockReason(Array.from({ length: 25 }, (_, i) => ({ table: `t${String(i).padStart(2, '0')}`, rows: 1 }))) ?? '';
+  assert.match(many, /25 table\(s\) hold rows/u);
+  assert.match(many, /, and 5 more\)/u);
 });
 
 test('forceModules is exactly one id and does not combine with forceRebuild', () => {
