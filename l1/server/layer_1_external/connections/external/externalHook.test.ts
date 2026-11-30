@@ -509,6 +509,7 @@ describe('external hook', () => {
         assert.equal(again.status, 200);
         assert.deepEqual(again.body, { ok: true, message: 'already received' }, 'the repeat is a duplicate');
       } else {
+        assert.ok(first.body, 'a JSON answer');
         assert.equal(first.body.ok, false);
       }
     }
