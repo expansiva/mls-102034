@@ -26,7 +26,7 @@ interface Fixture {
   columns: string;
   primaryKey?: string;
   indexes?: string;
-  /** The hash covers columns, profile and `version` — not the primary key nor the indexes: a change of those alone needs a version bump. */
+  /** Optional: since rt348 s3 the hash covers the primary key and the indexes too, so a change of those alone is a change of the module. */
   version?: number;
 }
 
@@ -89,7 +89,7 @@ export const tableDefinitions = [alphaItem];
 
 interface ChildResult { code: number; stdout: string; stderr: string; payload: { mode: string; rebuilt: unknown[]; migrated?: Array<{ moduleId: string; steps: string[]; orphanColumns: string[] }> } | null }
 
-async function runChild(workspace: string, databaseUrl: string, forceModule?: string): Promise<ChildResult> {
+async function runChild(workspace: string, databaseUrl: string, forceModule?: string, oldHash = false): Promise<ChildResult> {
   const tsx = join(repoRoot, 'node_modules', '.bin', 'tsx');
   const hooks = join(repoRoot, 'test', 'register-hooks.mjs');
   const child = spawn(tsx, ['--import', hooks, fileURLToPath(import.meta.url)], {
@@ -100,6 +100,7 @@ async function runChild(workspace: string, databaseUrl: string, forceModule?: st
       TMPDIR: process.env.TMPDIR ?? tmpdir(),
       RT348_CHILD: '1',
       ...(forceModule ? { RT348_FORCE: forceModule } : {}),
+      ...(oldHash ? { RT348_OLD_HASH: '1' } : {}),
       APP_ENV: 'development',
       RUNTIME_MODE: 'postgres',
       PROJECT_ID: projectId,
@@ -128,6 +129,20 @@ async function childMain(): Promise<void> {
   const { bootstrapSchema } = await import('/_102034_/l1/server/layer_1_external/persistence/schemaBootstrap.js');
   const env = readAppEnv();
   try {
+    if (process.env.RT348_OLD_HASH === '1') {
+      // What a database published BEFORE rt348 s3 has in `_schema_module_state`: the hash without primaryKey, indexes, unlogged, timescale.
+      const { buildSchemaSnapshot } = await import('/_102034_/l1/server/layer_1_external/persistence/registry.js');
+      const { moduleHashes } = await import('/_102034_/l1/server/layer_1_external/persistence/schemaModulePlan.js');
+      const snapshot = await buildSchemaSnapshot(env);
+      const old = await moduleHashes(snapshot.tables.map(({ primaryKey: _pk, indexes: _ix, unlogged: _un, timescale: _ts, ...legacy }) => legacy as never));
+      const pool = getSharedPgPool(env);
+      for (const [key, hash] of old) {
+        const [project, module] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
+        await pool.query('UPDATE "_schema_module_state" SET hash = $3 WHERE project_id = $1 AND module_id = $2', [project, module, hash]);
+      }
+      console.log(`RT348_JSON ${JSON.stringify({ mode: 'oldHashWritten', rebuilt: [] })}`);
+      return;
+    }
     const force = process.env.RT348_FORCE;
     const result = await bootstrapSchema(env, { ensureDynamo: false, recordSnapshotLog: false, ...(force ? { forceModules: [force] } : {}) });
     console.log(`RT348_JSON ${JSON.stringify({ mode: result.report.mode, rebuilt: result.report.rebuilt, migrated: result.report.migrated })}`);
@@ -259,7 +274,7 @@ if (process.env.RT348_CHILD === '1') {
     await scenario('dupidx',
       { columns: `${TEXT_ID}, ${col('sku', 'TEXT')}` },
       async (db) => { await db.query(`INSERT INTO ${quote(TABLE)} VALUES ('a', 'S1'), ('b', 'S1')`); },
-      { columns: `${TEXT_ID}, ${col('sku', 'TEXT')}`, indexes: "{ name: 'alpha_item_sku', columns: ['sku'], unique: true }", version: 2 },
+      { columns: `${TEXT_ID}, ${col('sku', 'TEXT')}`, indexes: "{ name: 'alpha_item_sku', columns: ['sku'], unique: true }" },
       async ({ db, second, hashBefore }) => {
         assert.notEqual(second.code, 0);
         assert.match(second.stderr + second.stdout, /module 'alpha' not migrated, left intact: mls918348_alpha_item: create unique index mls918348_alpha_item_sku failed: duplicate values exist \(23505\)/u);
@@ -273,7 +288,7 @@ if (process.env.RT348_CHILD === '1') {
     await scenario('pk',
       { columns: `${TEXT_ID}, ${col('sku', 'TEXT')}` },
       async (db) => { await db.query(`INSERT INTO ${quote(TABLE)} VALUES ('a', 'S1')`); },
-      { columns: `${TEXT_ID}, ${col('sku', 'TEXT')}`, primaryKey: "['id', 'sku']", version: 2 },
+      { columns: `${TEXT_ID}, ${col('sku', 'TEXT')}`, primaryKey: "['id', 'sku']" },
       async ({ db, second, hashBefore, workspace, databaseUrl, oidBefore }) => {
         assert.notEqual(second.code, 0);
         assert.match(second.stderr + second.stdout, /module 'alpha' not migrated, left intact: mls918348_alpha_item: reset required: the primary key changed \(id -> id, sku\)/u);
@@ -286,6 +301,36 @@ if (process.env.RT348_CHILD === '1') {
         assert.equal((await db.query(`SELECT 1 FROM ${quote(TABLE)}`)).rowCount, 0, 'forceModules drops and recreates, as today');
         assert.notEqual(await oidOf(db), oidBefore, 'the table is a new one');
         assert.notEqual(await hashOf(db), hashBefore);
+      });
+  });
+
+  test('rt348 s3 proof: a module published with the OLD hash is republished with the new one, with no index or PK step and the rows kept', opts, async () => {
+    const fixture: Fixture = {
+      columns: `${TEXT_ID}, ${col('sku', 'TEXT')}, ${col('qty', 'INTEGER', ", defaultSql: '1'")}`,
+      primaryKey: "['id', 'sku']",
+      indexes: "{ name: 'alpha_item_sku', columns: ['sku'], unique: true }, { name: 'alpha_item_qty', columns: [{ name: 'qty', direction: 'desc' }, 'id'] }",
+    };
+    await scenario('oldhash',
+      fixture,
+      async (db) => { await db.query(`INSERT INTO ${quote(TABLE)} VALUES ('a', 'S1', 5), ('b', 'S2', 6)`); },
+      fixture, // the module did not change: only the hash formula did
+      async ({ db, second, hashBefore, workspace, databaseUrl, oidBefore }) => {
+        // `second` ran with the new formula against the hash the first run wrote with the same (new) formula: nothing to do.
+        assert.equal(second.payload?.mode, 'none');
+        const written = await runChild(workspace, databaseUrl, undefined, true);
+        assert.equal(written.code, 0, written.stderr || written.stdout);
+        assert.notEqual(await hashOf(db), hashBefore, 'the database now holds the hash of the old formula');
+        const third = await runChild(workspace, databaseUrl);
+        assert.equal(third.code, 0, third.stderr || third.stdout);
+        assert.equal(third.payload?.mode, 'modules');
+        assert.deepEqual(third.payload?.rebuilt, []);
+        assert.deepEqual(third.payload?.migrated?.[0]?.steps, [], 'no step at all: no index, no primary key');
+        assert.equal(/\[schema\] migrate .*(index|primary)/u.test(third.stdout + third.stderr), false);
+        assert.equal(await hashOf(db), hashBefore, 'the new hash is back');
+        assert.equal(await oidOf(db), oidBefore);
+        assert.deepEqual((await db.query(`SELECT id, sku, qty FROM ${quote(TABLE)} ORDER BY id`)).rows, [{ id: 'a', sku: 'S1', qty: 5 }, { id: 'b', sku: 'S2', qty: 6 }]);
+        const indexes = await db.query<{ indexname: string }>('SELECT indexname FROM pg_indexes WHERE tablename = $1 ORDER BY indexname', [TABLE]);
+        assert.deepEqual(indexes.rows.map((row) => row.indexname), [`${TABLE}_pkey`, 'mls918348_alpha_item_qty', 'mls918348_alpha_item_sku']);
       });
   });
 }

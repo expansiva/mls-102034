@@ -196,3 +196,34 @@ test('rt348: defaults are compared without the cast Postgres adds', () => {
   assert.equal(canonicalDefault('(0)::numeric'), '0');
   assert.equal(canonicalDefault(null), null);
 });
+
+test('rt348 s3: a module equal to the database is zero steps (primary key, indexes, defaults, types spelled as Postgres writes them)', () => {
+  const current = existing({
+    columns: [
+      { name: 'id', type: 'text', nullable: false, defaultSql: null },
+      { name: 'at', type: 'timestamp with time zone', nullable: false, defaultSql: 'now()' },
+      { name: 'total', type: 'numeric(20,2)', nullable: true, defaultSql: '0' },
+      { name: 'tags', type: 'text[]', nullable: true, defaultSql: null },
+      { name: 'meta', type: 'jsonb', nullable: true, defaultSql: null },
+    ],
+    primaryKey: ['id'],
+    indexes: [
+      { name: 'ix_at', ...(parseIndexDef('CREATE INDEX ix_at ON public.mls1_comanda_item USING btree (at DESC)') as object) } as never,
+      { name: 'ix_uniq', ...(parseIndexDef('CREATE UNIQUE INDEX ix_uniq ON public.mls1_comanda_item USING btree (id, total) WHERE (total IS NOT NULL)') as object) } as never,
+    ],
+  });
+  const definition = next({
+    columns: [
+      { name: 'id', postgresType: 'TEXT' },
+      { name: 'at', postgresType: 'TIMESTAMPTZ', defaultSql: 'NOW()' },
+      { name: 'total', postgresType: 'NUMERIC(20,2)', nullable: true, defaultSql: '0' },
+      { name: 'tags', postgresType: 'TEXT[]', nullable: true },
+      { name: 'meta', postgresType: 'JSONB', nullable: true },
+    ],
+    indexes: [
+      { name: 'ix_at', columns: [{ name: 'at', direction: 'desc' }] },
+      { name: 'ix_uniq', columns: ['id', 'total'], unique: true, where: '"total" IS NOT NULL' },
+    ],
+  });
+  assert.deepEqual(stepsOf(planModuleMigration([current], [definition])), []);
+});

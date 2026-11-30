@@ -560,6 +560,22 @@ export function toSchemaSnapshotTable(definition: ResolvedTableDefinition): Sche
       nullable: column.nullable === true,
       defaultSql: column.defaultSql ?? null,
     })),
+    primaryKey: [...definition.primaryKey],
+    // by name, so reordering the list in the definition does not change the hash
+    indexes: [...(definition.indexes ?? [])]
+      .map((index) => ({
+        name: index.name,
+        columns: index.columns.map((column) => (typeof column === 'string'
+          ? { name: column, direction: 'asc' as const }
+          : { name: column.name, direction: column.direction ?? 'asc' })),
+        unique: index.unique === true,
+        where: index.where ?? null,
+      }))
+      .sort((left, right) => left.name.localeCompare(right.name)),
+    ...(definition.postgres?.unlogged ? { unlogged: true as const } : {}),
+    ...(definition.timescale
+      ? { timescale: { timeColumn: definition.timescale.hypertable.timeColumn, chunkTimeInterval: definition.timescale.hypertable.chunkTimeInterval ?? null } }
+      : {}),
   };
 }
 

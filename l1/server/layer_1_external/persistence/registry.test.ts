@@ -90,6 +90,25 @@ test('schema snapshot hashes columns and ignores seedRows', () => {
   assert.equal(columnChanged.columns.some((column) => column.name === 'done' && column.defaultSql === 'FALSE'), true);
 });
 
+test('rt348: the primary key and the indexes are part of the hash; their order in the definition is not', () => {
+  const base = toSchemaSnapshotTable(snapshotFixture());
+  assert.deepEqual(base.primaryKey, snapshotFixture().primaryKey);
+  assert.deepEqual(base.indexes, []);
+  const withPk = toSchemaSnapshotTable(snapshotFixture({ primaryKey: ['id', 'title'] }));
+  assert.notEqual(JSON.stringify(withPk), JSON.stringify(base));
+  const a = { name: 'ix_a', columns: ['title'] };
+  const b = { name: 'ix_b', columns: [{ name: 'id', direction: 'desc' as const }], unique: true, where: '"id" IS NOT NULL' };
+  const indexed = toSchemaSnapshotTable(snapshotFixture({ indexes: [a, b] }));
+  assert.notEqual(JSON.stringify(indexed), JSON.stringify(base));
+  assert.equal(JSON.stringify(toSchemaSnapshotTable(snapshotFixture({ indexes: [b, a] }))), JSON.stringify(indexed), 'order does not matter');
+  assert.deepEqual(indexed.indexes[0], { name: 'ix_a', columns: [{ name: 'title', direction: 'asc' }], unique: false, where: null });
+  assert.notEqual(JSON.stringify(toSchemaSnapshotTable(snapshotFixture({ indexes: [{ ...a, unique: true }, b] }))), JSON.stringify(indexed));
+  // fields that are not set do not appear: a plain table has no `unlogged` nor `timescale` key
+  assert.equal('unlogged' in base, false);
+  assert.equal('timescale' in base, false);
+  assert.equal('unlogged' in toSchemaSnapshotTable(snapshotFixture({ postgres: { unlogged: true } })), true);
+});
+
 test('schema snapshot stays byte-identical when only seed rows or purpose change', () => {
   const base = toSchemaSnapshotTable(snapshotFixture());
   const seedAndPurpose = toSchemaSnapshotTable(snapshotFixture({

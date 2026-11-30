@@ -26,6 +26,8 @@ function table(overrides: Partial<SnapshotTable> & Pick<SnapshotTable, 'moduleId
     dynamoTableName: null,
     version: 1,
     columns: [{ name: 'id', postgresType: 'TEXT', nullable: false, defaultSql: null }],
+    primaryKey: ['id'],
+    indexes: [],
     ...overrides,
   };
 }

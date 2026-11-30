@@ -130,6 +130,13 @@ export interface SchemaSnapshotColumn {
   defaultSql: string | null;
 }
 
+export interface SchemaSnapshotIndex {
+  name: string;
+  columns: Array<{ name: string; direction: 'asc' | 'desc' }>;
+  unique: boolean;
+  where: string | null;
+}
+
 export interface SchemaSnapshot {
   id: string;
   hash: string;
@@ -144,6 +151,12 @@ export interface SchemaSnapshot {
     dynamoTableName: string | null;
     version: number;
     columns: SchemaSnapshotColumn[];
+    /** rt348: the primary key and the indexes are part of the hash, so a change of only those reaches the in-place migration. */
+    primaryKey: string[];
+    indexes: SchemaSnapshotIndex[];
+    /** Only when set: a table that is not UNLOGGED / not a hypertable hashes as before this field. */
+    unlogged?: true;
+    timescale?: { timeColumn: string; chunkTimeInterval: string | null };
   }>;
 }
 

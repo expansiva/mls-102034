@@ -1116,7 +1116,8 @@ async function migrateModulesInPlace(
   const createdTables: ResolvedTableDefinition[] = [];
   const migrated: NonNullable<SchemaBootstrapReport['migrated']> = [];
   for (const moduleId of plan.rebuild) {
-    const moduleDefinitions = postgresDefinitions.filter((definition) => definition.moduleId === moduleId);
+    // `_schema_migrations` is the platform's own log: it is never part of a module migration (as `tablesToCreate`).
+    const moduleDefinitions = postgresDefinitions.filter((definition) => definition.moduleId === moduleId && definition.tableName !== SCHEMA_MIGRATIONS_TABLE);
     const outcome = await migrateModuleInPlace(pool, { moduleId, definitions: moduleDefinitions, timescaleAvailable, dropViews: dropRegistryViews });
     const key = [...currentHashes.keys()].find((candidate) => parseStateKey(candidate)?.moduleId === moduleId);
     if (key) await recordModuleHash(pool, key, currentHashes.get(key) as string);
