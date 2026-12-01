@@ -31,6 +31,7 @@ import { listSources, readSources, writeDecodedSources } from '/_102034_/l1/serv
 import { decodeSourceInputs, partProblem, removeUploads, storePart, sweepExpiredUploads } from '/_102034_/l1/server/layer_1_external/cbe/cbeUploads.js';
 import { EXEC_ROUTE_OPTIONS } from '/_102034_/l1/server/layer_1_external/cbe/cbeExecLimit.js';
 import { CANDIDATE_BODY_LIMIT, candidateActionAllowed, candidateHubMode, candidateHubOrgId, candidateIdentity, candidateLocalCaller, candidateOrigin, proxyCandidateRequest } from '/_102034_/l1/server/layer_1_external/cbe/cbeCandidateProxy.js';
+import { CATALOG_ACTIONS, callCatalog } from '/_102034_/l1/server/layer_1_external/cbe/cbeCatalogProxy.js';
 import { handleCandidateRevision } from '/_102034_/l1/server/layer_1_external/candidate/candidateStore.js';
 import { ensureCandidateSchema, PostgresCandidatePersistence } from '/_102034_/l1/server/layer_1_external/candidate/candidatePostgres.js';
 import { isAlphaAllAuthorities } from '/_102034_/l1/server/layer_1_external/config/alphaAuthorities.js';
@@ -94,7 +95,7 @@ import { handleProviderToken } from '/_102034_/l1/server/layer_1_external/cbe/cb
 // Bump on every change to the cbe module. Exposed via the x-cbe-version
 // response header and the {action:'ping'} probe so a deploy can be verified:
 //   curl -s localhost:3000/exec -H 'Content-Type: application/json' -d '{"action":"ping"}'
-export const CBE_MODULE_VERSION = '1.8.11';
+export const CBE_MODULE_VERSION = '1.8.12';
 
 // /libs/<14-digit stamp>/ and /monaco/<stamp>/ are immutable for a year: the
 // stamp is the version, so the bytes at that path do not change. Any other
@@ -1667,6 +1668,29 @@ async function handleDraftDiff(request: FastifyRequest, body: CbeRequestDraftDif
   reply.code(CBE_HTTP_OK).send({ statusCode: CBE_HTTP_OK, status: 'diff', text: result.text });
 }
 
+async function handleCatalogAction(request: FastifyRequest, body: CbeRequestBase, reply: FastifyReply): Promise<void> {
+  const email = await sessionHooks.emailOf(request);
+  const session = await resolveSession(request);
+  let name: string | undefined;
+  let orgId = session.orgId;
+  if (!session.email) {
+    const local = localTestSessionFromHeaders(requestHeaderRecord(request.headers));
+    if (local.kind === 'ok') {
+      name = local.claims.name;
+      orgId = local.claims.active_org.id;
+    }
+  }
+  const result = await callCatalog(body.action, body, {
+    projectId: Number(process.env.COLLAB_PROJECT_ID),
+    caller: { email, name, orgId },
+  }, fetch);
+  reply
+    .code(result.statusCode)
+    .header('Content-Type', 'application/json; charset=utf-8')
+    .header('Cache-Control', 'no-store')
+    .send(result.body);
+}
+
 async function handleExec(request: FastifyRequest, reply: FastifyReply): Promise<void> {
   const body = request.body as CbeRequestBase | undefined;
   if (!body || typeof body !== 'object' || Array.isArray(body) || !body.action) {
@@ -1819,7 +1843,22 @@ async function handleExec(request: FastifyRequest, reply: FastifyReply): Promise
           .send(rc);
         return;
       }
+      case 'catalogExport':
+      case 'catalogExported':
+      case 'catalogFacets':
+      case 'catalogSearch':
+      case 'catalogItem':
+      case 'catalogCopy':
+      case 'catalogStar':
+      case 'catalogComment':
+      case 'catalogReport':
+        await handleCatalogAction(request, body, reply);
+        return;
       default:
+        if (body.action.startsWith('catalog')) {
+          await handleCatalogAction(request, body, reply);
+          return;
+        }
         console.info(`[cbe] /exec unsupported action: ${body.action}`);
         reply.code(CBE_HTTP_BAD_REQUEST).send({
           statusCode: CBE_HTTP_BAD_REQUEST,
@@ -1886,7 +1925,7 @@ export function registerCbeRoutes(app: FastifyInstance): void {
   app.get('/libs/*', handleStatic);
   app.get('/monaco/*', handleStatic);
   app.get('/mlsServiceWorker.js', handleStatic);
-  console.info(`[cbe] v${CBE_MODULE_VERSION} routes registered: POST /exec (login/authSession/authLogout/getContents/setContents/loadFilesInfo/getHistory/getHistoryContent/promote/discardDraft/draftDataSource/draftResetDatabase/draftCopy/draftReadonly/draftSame/draftRestorePaths/listDrafts/draftDiff/draftSync), GET /exec/logout, POST /exec/candidate, GET /desenv, GET /desenv/sair, GET /cbe/source, GET /libs/*, GET /monaco/*, GET /mlsServiceWorker.js`);
+  console.info(`[cbe] v${CBE_MODULE_VERSION} routes registered: POST /exec (login/authSession/authLogout/getContents/setContents/loadFilesInfo/getHistory/getHistoryContent/promote/discardDraft/draftDataSource/draftResetDatabase/draftCopy/draftReadonly/draftSame/draftRestorePaths/listDrafts/draftDiff/draftSync/${CATALOG_ACTIONS.join('/')}), GET /exec/logout, POST /exec/candidate, GET /desenv, GET /desenv/sair, GET /cbe/source, GET /libs/*, GET /monaco/*, GET /mlsServiceWorker.js`);
   if (candidateHubMode() === 'local') {
     if (!candidateSchemaStarted) {
       candidateSchemaStarted = true;
