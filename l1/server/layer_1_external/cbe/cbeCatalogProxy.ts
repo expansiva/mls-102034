@@ -78,7 +78,7 @@ export interface CatalogExportPlan {
 export interface CatalogCopyPlan {
   itemId: string;
   moduleName: string;
-  version?: string;
+  version?: number;
 }
 
 export type CatalogPlan =
@@ -208,7 +208,7 @@ async function runCatalogExport(
       userEmail: email,
       userName: displayName(email, options.caller.name),
       exportedAt: spec.exportedAt,
-      source: { orgId: projectOrgId, projectId: options.projectId, module: spec.moduleName },
+      source: { orgId: projectOrgId, projectId: String(options.projectId), module: spec.moduleName },
       proposed: spec.proposed,
     };
     if (spec.itemId) request.itemId = spec.itemId;
@@ -242,7 +242,7 @@ async function runCatalogCopy(
     userEmail: email,
     userName: displayName(email, options.caller.name),
   };
-  if (spec.version) payload.version = spec.version;
+  if (spec.version !== undefined) payload.version = spec.version;
   const sites = await requestSites('catalogCopy', config.url, config.token, {
     method: 'POST',
     path: `/catalog/items/${encodeURIComponent(spec.itemId)}/download`,
@@ -267,7 +267,7 @@ async function runCatalogCopy(
     statusCode: sites.status,
     body: {
       statusCode: sites.status,
-      version: scrubString(described.version, config.token),
+      version: described.version,
       sha256: described.sha256,
       sizeBytes: downloaded.bytes.length,
       firstCopyOfProject: described.firstCopyOfProject,
@@ -331,16 +331,18 @@ function planExport(record: Record<string, unknown>, moduleName: string): Catalo
 function planCopy(record: Record<string, unknown>, moduleName: string): CatalogPlan {
   const itemId = itemIdOf(record.itemId);
   if (!itemId) return fail(400, 'catalog.invalid_body', 'itemId is invalid');
-  let version: string | undefined;
-  if (record.version !== undefined && record.version !== null && record.version !== '') {
-    const taken = takeString(record, 'version', 80);
-    if (!taken.ok) return fail(400, 'catalog.invalid_body', taken.msg);
-    version = taken.value;
+  let version: number | undefined;
+  if (record.version !== undefined && record.version !== null) {
+    const given = record.version;
+    if (typeof given !== 'number' || !Number.isInteger(given) || given < 1) {
+      return fail(400, 'catalog.invalid_body', 'version must be a positive integer');
+    }
+    version = given;
   }
   return {
     ok: true,
     kind: 'copy',
-    copyPlan: { itemId, moduleName, ...(version ? { version } : {}) },
+    copyPlan: { itemId, moduleName, ...(version !== undefined ? { version } : {}) },
   };
 }
 
@@ -419,7 +421,7 @@ function planStar(record: Record<string, unknown>, email: string): CatalogPlan {
 function planComment(record: Record<string, unknown>, email: string, userName: string): CatalogPlan {
   const itemId = itemIdOf(record.itemId);
   if (!itemId) return fail(400, 'catalog.invalid_body', 'itemId is invalid');
-  const text = takeString(record, 'text', 8_000);
+  const text = takeString(record, 'text', 2_000);
   if (!text.ok) return fail(400, 'catalog.invalid_body', text.msg);
   if (!text.value) return fail(400, 'catalog.invalid_body', 'text is required');
   const language = takeLang(record, 'language');
@@ -639,7 +641,7 @@ async function requestSites(
 
 /** Fields of the sites download, including the bucket address that must stay inside this process. */
 function readPackageDownload(parsed: unknown):
-  | { ok: true; url: string; version: string; sha256: string; firstCopyOfProject: boolean }
+  | { ok: true; url: string; version: number; sha256: string; firstCopyOfProject: boolean }
   | { ok: false; msg: string } {
   const record = asRecord(parsed);
   if (!record) return { ok: false, msg: 'The catalog download is incomplete' };
@@ -648,7 +650,7 @@ function readPackageDownload(parsed: unknown):
     return { ok: false, msg: 'The catalog did not return a download address' };
   }
   const version = record.version;
-  if (typeof version !== 'string' || version.trim() === '' || version.trim().length > 80) {
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
     return { ok: false, msg: 'The catalog download is incomplete' };
   }
   const sha = record.sha256;
@@ -661,7 +663,7 @@ function readPackageDownload(parsed: unknown):
   return {
     ok: true,
     url,
-    version: version.trim(),
+    version,
     sha256: sha.toLowerCase(),
     firstCopyOfProject: record.firstCopyOfProject,
   };

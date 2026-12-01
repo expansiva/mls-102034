@@ -157,10 +157,10 @@ test('package actions are planned after the module check and drop browser identi
       itemId: 'item_1',
     });
   }
-  const copy = planCatalogCall('catalogCopy', { module: 'billing', itemId: 'item_1', version: '3', userEmail: 'evil@x' }, ctx());
+  const copy = planCatalogCall('catalogCopy', { module: 'billing', itemId: 'item_1', version: 3, userEmail: 'evil@x' }, ctx());
   assert.equal(copy.ok && copy.kind, 'copy');
   if (copy.ok && copy.kind === 'copy') {
-    assert.deepEqual(copy.copyPlan, { itemId: 'item_1', moduleName: 'billing', version: '3' });
+    assert.deepEqual(copy.copyPlan, { itemId: 'item_1', moduleName: 'billing', version: 3 });
   }
   const bad = planCatalogCall('catalogExport', { module: 'nope' }, ctx());
   assert.equal(bad.ok, false);
@@ -525,6 +525,43 @@ function exportBody(): Record<string, unknown> {
   };
 }
 
+/** Sites refuses an export whose source.projectId is not the token's project id as text. */
+function sitesRefuseExport(request: Record<string, unknown>, projectId: number): Response | null {
+  const source = request.source;
+  const pid = source && typeof source === 'object' && !Array.isArray(source)
+    ? (source as Record<string, unknown>).projectId
+    : undefined;
+  if (typeof pid !== 'string' || pid !== String(projectId)) {
+    return new Response(JSON.stringify({
+      statusCode: 403,
+      code: 'CATALOG_IDENTITY_MISMATCH',
+      error: 'projectId does not match the project token',
+    }), { status: 403 });
+  }
+  return null;
+}
+
+/** Sites accepts a copy version only as a positive integer, and only when the browser sent one. */
+function sitesRefuseCopyVersion(body: string): Response | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return new Response(JSON.stringify({
+      statusCode: 400, code: 'catalog.invalid_body', error: 'version must be a positive integer',
+    }), { status: 400 });
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const version = (parsed as Record<string, unknown>).version;
+  if (version === undefined) return null;
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
+    return new Response(JSON.stringify({
+      statusCode: 400, code: 'catalog.invalid_body', error: 'version must be a positive integer',
+    }), { status: 400 });
+  }
+  return null;
+}
+
 function packageOptions(projectId: number, base: string) {
   return {
     projectId,
@@ -548,8 +585,11 @@ test('catalogExport sends a 10 MB zip with the server source and deletes the par
         assert.ok(form instanceof FormData);
         const file = form.get('file');
         assert.ok(file instanceof Blob);
+        const request = JSON.parse(String(form.get('request'))) as Record<string, unknown>;
+        const refused = sitesRefuseExport(request, projectId);
+        if (refused) return refused;
         seen = {
-          request: JSON.parse(String(form.get('request'))) as Record<string, unknown>,
+          request,
           size: file.size,
           auth: String((init?.headers as Record<string, string>).Authorization),
         };
@@ -567,7 +607,7 @@ test('catalogExport sends a 10 MB zip with the server source and deletes the par
         userEmail: EMAIL,
         userName: 'Ana Lucia',
         exportedAt: EXPORT_AT,
-        source: { orgId: ORG, projectId, module: 'billing' },
+        source: { orgId: ORG, projectId: String(projectId), module: 'billing' },
         proposed: { name: 'Billing' },
         itemId: 'item_1',
       });
@@ -642,7 +682,7 @@ test('catalogCopy returns a 10 MB package and keeps the bucket address off the r
   await withProject(SENTINEL, async (projectId) => {
     let bucketAuth: string | undefined;
     const { result, logs } = await capture(() => callCatalog('catalogCopy', {
-      module: 'billing', itemId: 'item_1', version: '4', userEmail: 'evil@x', source: { module: 'nope' },
+      module: 'billing', itemId: 'item_1', version: 4, userEmail: 'evil@x', source: { module: 'nope' },
     }, {
       projectId,
       caller: caller({ name: 'Ana Lucia' }),
@@ -651,12 +691,14 @@ test('catalogCopy returns a 10 MB package and keeps the bucket address off the r
     }, async (input, init) => {
       const url = String(input);
       if (url.endsWith('/download')) {
-        assert.deepEqual(JSON.parse(String(init?.body)), { userEmail: EMAIL, userName: 'Ana Lucia', version: '4' });
+        const refused = sitesRefuseCopyVersion(String(init?.body));
+        if (refused) return refused;
+        assert.deepEqual(JSON.parse(String(init?.body)), { userEmail: EMAIL, userName: 'Ana Lucia', version: 4 });
         assert.equal((init?.headers as Record<string, string>).Authorization, `Bearer ${SENTINEL}`);
         return new Response(JSON.stringify({
           url: BUCKET,
           expiresInSeconds: 300,
-          version: '4',
+          version: 4,
           sha256: hash,
           sizeBytes: bytes.length,
           firstCopyOfProject: true,
@@ -673,7 +715,8 @@ test('catalogCopy returns a 10 MB package and keeps the bucket address off the r
     assert.equal(result.body.sha256, hash);
     assert.equal(result.body.sizeBytes, CBE_CATALOG_PACKAGE_MAX_BYTES);
     assert.equal(result.body.firstCopyOfProject, true);
-    assert.equal(result.body.version, '4');
+    assert.equal(result.body.version, 4);
+    assert.equal(typeof result.body.version, 'number');
     assert.equal(result.body.url, undefined);
     const decoded = Buffer.from(String(result.body.data), 'base64');
     assert.equal(decoded.length, bytes.length);
@@ -692,10 +735,12 @@ test('catalogCopy rejects 10 MB + 1 byte from the bucket', async () => {
       caller: caller(),
       env: { CATALOG_URL: 'http://127.0.0.1:9' },
       moduleExists: () => true,
-    }, async (input) => {
+    }, async (input, init) => {
       if (String(input).endsWith('/download')) {
+        const refused = sitesRefuseCopyVersion(String(init?.body));
+        if (refused) return refused;
         return new Response(JSON.stringify({
-          url: BUCKET, version: '1', sha256: sha256(bytes), sizeBytes: bytes.length, firstCopyOfProject: false,
+          url: BUCKET, version: 1, sha256: sha256(bytes), sizeBytes: bytes.length, firstCopyOfProject: false,
         }), { status: 200 });
       }
       return new Response(bytes, { status: 200 });
@@ -716,10 +761,12 @@ test('an expired package download is 502 with the reason and without the bucket 
       caller: caller(),
       env: { CATALOG_URL: 'http://127.0.0.1:9' },
       moduleExists: () => true,
-    }, async (input) => {
+    }, async (input, init) => {
       if (String(input).endsWith('/download')) {
+        const refused = sitesRefuseCopyVersion(String(init?.body));
+        if (refused) return refused;
         return new Response(JSON.stringify({
-          url: BUCKET, version: '1', sha256: 'a'.repeat(64), sizeBytes: 1, firstCopyOfProject: false,
+          url: BUCKET, version: 1, sha256: 'a'.repeat(64), sizeBytes: 1, firstCopyOfProject: false,
         }), { status: 200 });
       }
       return new Response(`The download link expired at ${BUCKET} ${SENTINEL}`, { status: 403 });
@@ -742,10 +789,12 @@ test('catalogCopy refuses a package whose sha256 does not match', async () => {
       caller: caller(),
       env: { CATALOG_URL: 'http://127.0.0.1:9' },
       moduleExists: () => true,
-    }, async (input) => {
+    }, async (input, init) => {
       if (String(input).endsWith('/download')) {
+        const refused = sitesRefuseCopyVersion(String(init?.body));
+        if (refused) return refused;
         return new Response(JSON.stringify({
-          url: BUCKET, version: '1', sha256: 'ab'.repeat(32), sizeBytes: bytes.length, firstCopyOfProject: false,
+          url: BUCKET, version: 1, sha256: 'ab'.repeat(32), sizeBytes: bytes.length, firstCopyOfProject: false,
         }), { status: 200 });
       }
       return new Response(bytes, { status: 200 });
@@ -755,5 +804,90 @@ test('catalogCopy refuses a package whose sha256 does not match', async () => {
     assert.match(String(result.body.msg), /hash/);
     assert.equal(result.body.data, undefined);
     assertNoSecret(JSON.stringify(result) + logs.join('\n'));
+  });
+});
+
+test('catalog copy version and comment length match the sites contract', async () => {
+  const textVersion = planCatalogCall('catalogCopy', { module: 'billing', itemId: 'item_1', version: '4' }, ctx());
+  assert.equal(textVersion.ok, false);
+  if (!textVersion.ok) {
+    assert.equal(textVersion.statusCode, 400);
+    assert.equal(textVersion.code, 'catalog.invalid_body');
+    assert.equal(textVersion.msg, 'version must be a positive integer');
+  }
+  const omitted = planCatalogCall('catalogCopy', { module: 'billing', itemId: 'item_1' }, ctx());
+  assert.equal(omitted.ok && omitted.kind, 'copy');
+  if (omitted.ok && omitted.kind === 'copy') assert.equal(omitted.copyPlan.version, undefined);
+
+  const fits = planCatalogCall('catalogComment', { itemId: 'item_1', text: 'a'.repeat(2000) }, ctx());
+  assert.equal(fits.ok && fits.kind, 'call');
+  if (fits.ok && fits.kind === 'call') assert.equal((fits.call.body as { text: string }).text.length, 2000);
+  const over = planCatalogCall('catalogComment', { itemId: 'item_1', text: 'a'.repeat(2001) }, ctx());
+  assert.equal(over.ok, false);
+  if (!over.ok) {
+    assert.equal(over.statusCode, 400);
+    assert.equal(over.code, 'catalog.invalid_body');
+  }
+
+  await withProject(SENTINEL, async (projectId) => {
+    let fetches = 0;
+    const refused = await callCatalog('catalogCopy', {
+      module: 'billing', itemId: 'item_1', version: '4',
+    }, {
+      projectId,
+      caller: caller(),
+      env: { CATALOG_URL: 'http://127.0.0.1:9' },
+      moduleExists: () => true,
+    }, async () => {
+      fetches += 1;
+      return new Response('{}', { status: 200 });
+    });
+    assert.equal(fetches, 0);
+    assert.equal(refused.statusCode, 400);
+    assert.equal(refused.body.code, 'catalog.invalid_body');
+    assert.equal(refused.body.msg, 'version must be a positive integer');
+
+    const bytes = Buffer.from('pkg');
+    const hash = sha256(bytes);
+    const options = {
+      projectId,
+      caller: caller({ name: 'Ana Lucia' }),
+      env: { CATALOG_URL: 'http://127.0.0.1:9' },
+      moduleExists: () => true,
+    };
+    const copied = await callCatalog('catalogCopy', {
+      module: 'billing', itemId: 'item_1',
+    }, options, async (input, init) => {
+      if (String(input).endsWith('/download')) {
+        const rejected = sitesRefuseCopyVersion(String(init?.body));
+        if (rejected) return rejected;
+        assert.deepEqual(JSON.parse(String(init?.body)), { userEmail: EMAIL, userName: 'Ana Lucia' });
+        return new Response(JSON.stringify({
+          url: BUCKET, version: 2, sha256: hash, sizeBytes: bytes.length, firstCopyOfProject: false,
+        }), { status: 200 });
+      }
+      return new Response(bytes, { status: 200 });
+    });
+    assert.equal(copied.statusCode, 200);
+    assert.equal(copied.body.version, 2);
+    assert.equal(typeof copied.body.version, 'number');
+
+    const { result: textFromSites, logs } = await capture(() => callCatalog('catalogCopy', {
+      module: 'billing', itemId: 'item_1', version: 2,
+    }, options, async (input, init) => {
+      const rejected = sitesRefuseCopyVersion(String(init?.body));
+      if (rejected) return rejected;
+      if (String(input).endsWith('/download')) {
+        return new Response(JSON.stringify({
+          url: BUCKET, version: '2', sha256: hash, sizeBytes: bytes.length, firstCopyOfProject: false,
+        }), { status: 200 });
+      }
+      return new Response(bytes, { status: 200 });
+    }));
+    assert.equal(textFromSites.statusCode, 502);
+    assert.equal(textFromSites.body.code, 'catalog.package_unavailable');
+    assert.equal(textFromSites.body.msg, 'The catalog download is incomplete');
+    assert.equal(textFromSites.body.data, undefined);
+    assertNoSecret(logs.join('\n'));
   });
 });
