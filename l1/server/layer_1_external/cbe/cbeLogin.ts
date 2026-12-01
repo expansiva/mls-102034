@@ -43,6 +43,8 @@ interface ProjectFileV1 {
   project: { projectId: string; domain: string; appEnv: string | null; language: string | null; type: string; createdAt: string };
   /** Private server extension. Presence is not required for login or organization. */
   collabMessages?: unknown;
+  /** Private server extension (catalog.token), read by cbeCatalogConfig. Not required for login. */
+  catalog?: unknown;
 }
 
 interface ProjectFileCacheEntry {
