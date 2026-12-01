@@ -1680,9 +1680,13 @@ async function handleCatalogAction(request: FastifyRequest, body: CbeRequestBase
       orgId = local.claims.active_org.id;
     }
   }
+  const projectId = Number(process.env.COLLAB_PROJECT_ID);
   const result = await callCatalog(body.action, body, {
-    projectId: Number(process.env.COLLAB_PROJECT_ID),
+    projectId,
     caller: { email, name, orgId },
+    uploads: body.action === 'catalogExport' && Number.isInteger(projectId) && projectId > 0
+      ? { base: getProjectsBaseDir(), scope: await writeTargetSlug(request, projectId) }
+      : undefined,
   }, fetch);
   reply
     .code(result.statusCode)

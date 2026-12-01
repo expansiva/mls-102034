@@ -133,6 +133,23 @@ function assemble(base: string, project: number, scope: string, uploadId: string
   return { ok: true, text: parts.join('') };
 }
 
+/**
+ * The bytes of one upload: the same join as `setContents`, then `decodeText`.
+ * Catalog packages are base64 of the zip. `setContents` is unchanged.
+ */
+export function assembleUploadBytes(
+  base: string,
+  project: number,
+  scope: string,
+  uploadId: string,
+  encoding: CbeSourceEncoding,
+  now: number = Date.now(),
+): { ok: true; bytes: Buffer } | Failure {
+  const joined = assemble(base, project, scope, uploadId, now);
+  if (!joined.ok) return joined;
+  return decodeText('package', joined.text, encoding);
+}
+
 /** The bytes of a text in the given encoding, with the 64 MB ceiling (also on what a gzip inflates to). */
 export function decodeText(shortPath: string, text: string, encoding: CbeSourceEncoding | undefined): { ok: true; bytes: Buffer } | Failure {
   const kind = encoding ?? 'utf8';

@@ -1,12 +1,15 @@
 /// <mls fileReference="_102034_/l1/server/layer_1_external/cbe/cbeCatalogProxy.test.ts" enhancement="_blank" />
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Fastify from 'fastify';
 import {
   CATALOG_ACTIONS,
+  CBE_CATALOG_DOWNLOAD_TIMEOUT_MS,
+  CBE_CATALOG_PACKAGE_MAX_BYTES,
   CBE_CATALOG_TIMEOUT_MS,
   callCatalog,
   planCatalogCall,
@@ -14,6 +17,7 @@ import {
   type CatalogCaller,
   type CatalogPlanContext,
 } from '/_102034_/l1/server/layer_1_external/cbe/cbeCatalogProxy.js';
+import { storePart, UPLOAD_TTL_MS } from '/_102034_/l1/server/layer_1_external/cbe/cbeUploads.js';
 import { registerCbeRoutes, sessionHooks } from '/_102034_/l1/server/layer_1_external/cbe/cbeRoutes.js';
 
 const SENTINEL = 'cct_SENTINELA';
@@ -108,6 +112,8 @@ test('catalog actions are the closed list of nine', () => {
     'catalogCopy', 'catalogStar', 'catalogComment', 'catalogReport',
   ]);
   assert.equal(CBE_CATALOG_TIMEOUT_MS, 15_000);
+  assert.equal(CBE_CATALOG_DOWNLOAD_TIMEOUT_MS, 60_000);
+  assert.equal(CBE_CATALOG_PACKAGE_MAX_BYTES, 10_485_760);
   const unknown = planCatalogCall('catalogNope', { action: 'catalogNope' }, ctx());
   assert.deepEqual(unknown, { ok: false, statusCode: 400, code: 'catalog.invalid_action', msg: 'Unknown catalog action' });
 });
@@ -131,13 +137,36 @@ test('catalog plan refuses a missing person, another organization, and a module 
   if (!missingDir.ok) assert.equal(missingDir.statusCode, 400);
 });
 
-test('package actions answer not implemented after the module check', () => {
-  const ready = planCatalogCall('catalogExport', { module: 'billing', uploadId: 'u', userEmail: 'evil@x' }, ctx());
-  assert.deepEqual(ready, { ok: true, kind: 'not_implemented' });
-  const copy = planCatalogCall('catalogCopy', { module: 'billing', itemId: 'item_1' }, ctx());
-  assert.equal(copy.ok && copy.kind, 'not_implemented');
+test('package actions are planned after the module check and drop browser identity', () => {
+  const ready = planCatalogCall('catalogExport', {
+    module: 'billing',
+    uploadId: '11111111-1111-4111-8111-111111111111',
+    proposed: { name: 'Billing' },
+    exportedAt: '2026-12-01T12:00:00.000Z',
+    itemId: 'item_1',
+    userEmail: 'evil@x',
+    source: { orgId: 'evil', projectId: 9, module: 'nope' },
+  }, ctx());
+  assert.equal(ready.ok && ready.kind, 'export');
+  if (ready.ok && ready.kind === 'export') {
+    assert.deepEqual(ready.exportPlan, {
+      uploadId: '11111111-1111-4111-8111-111111111111',
+      proposed: { name: 'Billing' },
+      exportedAt: '2026-12-01T12:00:00.000Z',
+      moduleName: 'billing',
+      itemId: 'item_1',
+    });
+  }
+  const copy = planCatalogCall('catalogCopy', { module: 'billing', itemId: 'item_1', version: '3', userEmail: 'evil@x' }, ctx());
+  assert.equal(copy.ok && copy.kind, 'copy');
+  if (copy.ok && copy.kind === 'copy') {
+    assert.deepEqual(copy.copyPlan, { itemId: 'item_1', moduleName: 'billing', version: '3' });
+  }
   const bad = planCatalogCall('catalogExport', { module: 'nope' }, ctx());
   assert.equal(bad.ok, false);
+  const badUpload = planCatalogCall('catalogExport', { module: 'billing', uploadId: 'u' }, ctx());
+  assert.equal(badUpload.ok, false);
+  if (!badUpload.ok) assert.equal(badUpload.code, 'catalog.invalid_upload');
 });
 
 test('each catalog action builds the sites method, path and server identity', () => {
@@ -423,6 +452,11 @@ test('POST /exec sends the nine catalog actions through the session hook', async
     assert.equal(String(untouched.json().msg).includes('not handled'), true);
 
     sessionHooks.emailOf = async () => EMAIL;
+    const unfinished = await app.inject({
+      method: 'POST', url: '/exec', payload: { action: 'catalogExport', module: 'nope' },
+    });
+    assert.equal(unfinished.statusCode, 400);
+    assert.equal(unfinished.json().code, 'catalog.invalid_module');
     const ok = await app.inject({
       method: 'POST',
       url: '/exec',
@@ -447,4 +481,279 @@ test('POST /exec sends the nine catalog actions through the session hook', async
     rmSync(root, { recursive: true, force: true });
     await app.close();
   }
+});
+
+const UPLOAD_ID = '11111111-1111-4111-8111-111111111111';
+const EXPORT_AT = '2026-12-01T12:00:00.000Z';
+const BUCKET = 'http://bucket.example/pkg?sig=1';
+
+function sha256(bytes: Buffer): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+function uploadDirOf(base: string, projectId: number): string {
+  return join(base, '.cbe-uploads', String(projectId), 'draft-ana', UPLOAD_ID);
+}
+
+function plantPackage(base: string, projectId: number, bytes: Buffer): void {
+  const text = bytes.toString('base64');
+  const partChars = 3 * 1024 * 1024;
+  const total = Math.max(1, Math.ceil(text.length / partChars));
+  for (let index = 0; index < total; index += 1) {
+    const stored = storePart(base, projectId, 'draft-ana', {
+      uploadId: UPLOAD_ID,
+      index,
+      total,
+      data: text.slice(index * partChars, (index + 1) * partChars),
+    });
+    assert.equal(stored.ok, true);
+  }
+}
+
+function exportBody(): Record<string, unknown> {
+  return {
+    module: 'billing',
+    uploadId: UPLOAD_ID,
+    proposed: { name: 'Billing' },
+    exportedAt: EXPORT_AT,
+    itemId: 'item_1',
+    userEmail: 'evil@x',
+    userName: 'Evil',
+    orgId: 'evil',
+    projectId: 9,
+    source: { orgId: 'evil', projectId: 9, module: 'nope' },
+  };
+}
+
+function packageOptions(projectId: number, base: string) {
+  return {
+    projectId,
+    caller: caller({ name: 'Ana Lucia' }),
+    env: { CATALOG_URL: 'http://127.0.0.1:9' },
+    moduleExists: (moduleName: string) => moduleName === 'billing',
+    uploads: { base, scope: 'draft-ana' },
+  };
+}
+
+test('catalogExport sends a 10 MB zip with the server source and deletes the parts', async () => {
+  const bytes = Buffer.alloc(CBE_CATALOG_PACKAGE_MAX_BYTES, 1);
+  await withProject(SENTINEL, async (projectId) => {
+    const base = mkdtempSync(join(tmpdir(), 'cbe-catalog-zip-'));
+    plantPackage(base, projectId, bytes);
+    const dir = uploadDirOf(base, projectId);
+    try {
+      let seen: { request: Record<string, unknown>; size: number; auth: string } | undefined;
+      const { result, logs } = await capture(() => callCatalog('catalogExport', exportBody(), packageOptions(projectId, base), async (_input, init) => {
+        const form = init?.body;
+        assert.ok(form instanceof FormData);
+        const file = form.get('file');
+        assert.ok(file instanceof Blob);
+        seen = {
+          request: JSON.parse(String(form.get('request'))) as Record<string, unknown>,
+          size: file.size,
+          auth: String((init?.headers as Record<string, string>).Authorization),
+        };
+        assert.equal((init?.headers as Record<string, string>)['Content-Type'], undefined);
+        return new Response(JSON.stringify({
+          statusCode: 201,
+          requestId: 'r1',
+          url: 'https://bucket.example/out',
+          token: SENTINEL,
+        }), { status: 201 });
+      }));
+      assert.equal(seen?.size, CBE_CATALOG_PACKAGE_MAX_BYTES);
+      assert.equal(seen?.auth, `Bearer ${SENTINEL}`);
+      assert.deepEqual(seen?.request, {
+        userEmail: EMAIL,
+        userName: 'Ana Lucia',
+        exportedAt: EXPORT_AT,
+        source: { orgId: ORG, projectId, module: 'billing' },
+        proposed: { name: 'Billing' },
+        itemId: 'item_1',
+      });
+      assert.equal(result.statusCode, 201);
+      assert.equal(result.body.requestId, 'r1');
+      assert.equal(result.body.url, undefined);
+      assert.equal(result.body.token, undefined);
+      assert.equal(existsSync(dir), false);
+      assertNoSecret(JSON.stringify(result) + logs.join('\n'));
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+});
+
+test('catalogExport rejects 10 MB + 1 byte and deletes the parts without calling sites', async () => {
+  const bytes = Buffer.alloc(CBE_CATALOG_PACKAGE_MAX_BYTES + 1, 1);
+  await withProject(SENTINEL, async (projectId) => {
+    const base = mkdtempSync(join(tmpdir(), 'cbe-catalog-zip-'));
+    plantPackage(base, projectId, bytes);
+    const dir = uploadDirOf(base, projectId);
+    try {
+      let fetches = 0;
+      const { result, logs } = await capture(() => callCatalog('catalogExport', exportBody(), packageOptions(projectId, base), async () => {
+        fetches += 1;
+        return new Response('{}', { status: 201 });
+      }));
+      assert.equal(fetches, 0);
+      assert.equal(result.statusCode, 413);
+      assert.equal(result.body.code, 'catalog.package_too_large');
+      assert.equal(existsSync(dir), false);
+      assertNoSecret(JSON.stringify(result) + logs.join('\n'));
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+});
+
+test('catalogExport deletes the parts when sites fails, and an unknown or expired upload is 400', async () => {
+  const bytes = Buffer.from('zip');
+  await withProject(SENTINEL, async (projectId) => {
+    const base = mkdtempSync(join(tmpdir(), 'cbe-catalog-zip-'));
+    const dir = uploadDirOf(base, projectId);
+    try {
+      plantPackage(base, projectId, bytes);
+      const failed = await callCatalog('catalogExport', exportBody(), packageOptions(projectId, base), async () => new Response('down', { status: 500 }));
+      assert.equal(failed.statusCode, 503);
+      assert.equal(failed.body.code, 'catalog.transport_unavailable');
+      assert.equal(existsSync(dir), false);
+
+      const unknown = await callCatalog('catalogExport', exportBody(), packageOptions(projectId, base), async () => new Response('{}', { status: 201 }));
+      assert.equal(unknown.statusCode, 400);
+      assert.equal(unknown.body.code, 'catalog.invalid_upload');
+      assert.match(String(unknown.body.msg), /unknown/);
+
+      plantPackage(base, projectId, bytes);
+      const old = new Date(Date.now() - UPLOAD_TTL_MS - 5_000);
+      for (const name of readdirSync(dir)) utimesSync(join(dir, name), old, old);
+      const expired = await callCatalog('catalogExport', exportBody(), packageOptions(projectId, base), async () => new Response('{}', { status: 201 }));
+      assert.equal(expired.statusCode, 400);
+      assert.match(String(expired.body.msg), /expired/);
+      assert.equal(existsSync(dir), false);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+});
+
+test('catalogCopy returns a 10 MB package and keeps the bucket address off the response', async () => {
+  const bytes = Buffer.alloc(CBE_CATALOG_PACKAGE_MAX_BYTES, 2);
+  const hash = sha256(bytes);
+  await withProject(SENTINEL, async (projectId) => {
+    let bucketAuth: string | undefined;
+    const { result, logs } = await capture(() => callCatalog('catalogCopy', {
+      module: 'billing', itemId: 'item_1', version: '4', userEmail: 'evil@x', source: { module: 'nope' },
+    }, {
+      projectId,
+      caller: caller({ name: 'Ana Lucia' }),
+      env: { CATALOG_URL: 'http://127.0.0.1:9' },
+      moduleExists: (moduleName) => moduleName === 'billing',
+    }, async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/download')) {
+        assert.deepEqual(JSON.parse(String(init?.body)), { userEmail: EMAIL, userName: 'Ana Lucia', version: '4' });
+        assert.equal((init?.headers as Record<string, string>).Authorization, `Bearer ${SENTINEL}`);
+        return new Response(JSON.stringify({
+          url: BUCKET,
+          expiresInSeconds: 300,
+          version: '4',
+          sha256: hash,
+          sizeBytes: bytes.length,
+          firstCopyOfProject: true,
+          token: SENTINEL,
+        }), { status: 200 });
+      }
+      bucketAuth = (init?.headers as Record<string, string> | undefined)?.Authorization;
+      assert.equal(url, BUCKET);
+      return new Response(bytes, { status: 200 });
+    }));
+    assert.equal(bucketAuth, undefined);
+    assert.equal(result.statusCode, 200);
+    assert.equal(result.body.encoding, 'base64');
+    assert.equal(result.body.sha256, hash);
+    assert.equal(result.body.sizeBytes, CBE_CATALOG_PACKAGE_MAX_BYTES);
+    assert.equal(result.body.firstCopyOfProject, true);
+    assert.equal(result.body.version, '4');
+    assert.equal(result.body.url, undefined);
+    const decoded = Buffer.from(String(result.body.data), 'base64');
+    assert.equal(decoded.length, bytes.length);
+    assert.equal(sha256(decoded), hash);
+    assertNoSecret(JSON.stringify(result) + logs.join('\n'));
+  });
+});
+
+test('catalogCopy rejects 10 MB + 1 byte from the bucket', async () => {
+  const bytes = Buffer.alloc(CBE_CATALOG_PACKAGE_MAX_BYTES + 1, 3);
+  await withProject(SENTINEL, async (projectId) => {
+    const { result, logs } = await capture(() => callCatalog('catalogCopy', {
+      module: 'billing', itemId: 'item_1',
+    }, {
+      projectId,
+      caller: caller(),
+      env: { CATALOG_URL: 'http://127.0.0.1:9' },
+      moduleExists: () => true,
+    }, async (input) => {
+      if (String(input).endsWith('/download')) {
+        return new Response(JSON.stringify({
+          url: BUCKET, version: '1', sha256: sha256(bytes), sizeBytes: bytes.length, firstCopyOfProject: false,
+        }), { status: 200 });
+      }
+      return new Response(bytes, { status: 200 });
+    }));
+    assert.equal(result.statusCode, 413);
+    assert.equal(result.body.code, 'catalog.package_too_large');
+    assert.equal(result.body.data, undefined);
+    assertNoSecret(JSON.stringify(result) + logs.join('\n'));
+  });
+});
+
+test('an expired package download is 502 with the reason and without the bucket address', async () => {
+  await withProject(SENTINEL, async (projectId) => {
+    const { result, logs } = await capture(() => callCatalog('catalogCopy', {
+      module: 'billing', itemId: 'item_1',
+    }, {
+      projectId,
+      caller: caller(),
+      env: { CATALOG_URL: 'http://127.0.0.1:9' },
+      moduleExists: () => true,
+    }, async (input) => {
+      if (String(input).endsWith('/download')) {
+        return new Response(JSON.stringify({
+          url: BUCKET, version: '1', sha256: 'a'.repeat(64), sizeBytes: 1, firstCopyOfProject: false,
+        }), { status: 200 });
+      }
+      return new Response(`The download link expired at ${BUCKET} ${SENTINEL}`, { status: 403 });
+    }));
+    assert.equal(result.statusCode, 502);
+    assert.equal(result.body.code, 'catalog.package_unavailable');
+    assert.match(String(result.body.msg), /expired/);
+    assert.equal(result.body.data, undefined);
+    assertNoSecret(JSON.stringify(result) + logs.join('\n'));
+  });
+});
+
+test('catalogCopy refuses a package whose sha256 does not match', async () => {
+  const bytes = Buffer.from('not-the-hash');
+  await withProject(SENTINEL, async (projectId) => {
+    const { result, logs } = await capture(() => callCatalog('catalogCopy', {
+      module: 'billing', itemId: 'item_1',
+    }, {
+      projectId,
+      caller: caller(),
+      env: { CATALOG_URL: 'http://127.0.0.1:9' },
+      moduleExists: () => true,
+    }, async (input) => {
+      if (String(input).endsWith('/download')) {
+        return new Response(JSON.stringify({
+          url: BUCKET, version: '1', sha256: 'ab'.repeat(32), sizeBytes: bytes.length, firstCopyOfProject: false,
+        }), { status: 200 });
+      }
+      return new Response(bytes, { status: 200 });
+    }));
+    assert.equal(result.statusCode, 502);
+    assert.equal(result.body.code, 'catalog.package_unavailable');
+    assert.match(String(result.body.msg), /hash/);
+    assert.equal(result.body.data, undefined);
+    assertNoSecret(JSON.stringify(result) + logs.join('\n'));
+  });
 });

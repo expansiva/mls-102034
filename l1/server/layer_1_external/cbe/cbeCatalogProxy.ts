@@ -1,12 +1,13 @@
 /// <mls fileReference="_102034_/l1/server/layer_1_external/cbe/cbeCatalogProxy.ts" enhancement="_blank" />
 // Closed list of catalog actions on POST /exec. The server builds the sites call.
 // The browser's user, organization, project and source are ignored.
-// Package actions stay unimplemented until the upload step.
 
+import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import { readCatalogConfig } from '/_102034_/l1/server/layer_1_external/cbe/cbeCatalogConfig.js';
 import { resolveProjectSourcePath } from '/_102034_/l1/server/layer_1_external/cbe/cbeCompiledLocal.js';
+import { assembleUploadBytes, removeUploads } from '/_102034_/l1/server/layer_1_external/cbe/cbeUploads.js';
 import { projectOrganizationOf } from '/_102034_/l1/server/layer_1_external/cbe/projectOrganization.js';
 import { existsSyncOrDenied } from '/_102034_/l1/server/layer_1_external/config/projectConfig.js';
 
@@ -26,10 +27,16 @@ export type CatalogAction = (typeof CATALOG_ACTIONS)[number];
 
 /** Default sites deadline. Override with the env var of the same name. */
 export const CBE_CATALOG_TIMEOUT_MS = 15_000;
+/** Bucket download deadline. The sites call stays on `CBE_CATALOG_TIMEOUT_MS`. */
+export const CBE_CATALOG_DOWNLOAD_TIMEOUT_MS = 60_000;
+/** Both directions: the zip the browser uploads and the zip the bucket returns. */
+export const CBE_CATALOG_PACKAGE_MAX_BYTES = 10_485_760;
 
 const MODULE_ACTIONS = new Set<CatalogAction>(['catalogExport', 'catalogExported', 'catalogCopy']);
-const NOT_IMPLEMENTED = new Set<CatalogAction>(['catalogExport', 'catalogCopy']);
 const MODULE_NAME = /^[A-Za-z0-9_-]{1,100}$/u;
+const UPLOAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const ISO_WITH_ZONE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/u;
+const SHA256_HEX = /^[0-9a-f]{64}$/iu;
 const ITEM_ID = /^[A-Za-z0-9_-]{1,200}$/u;
 const SHORT_TOKEN = /^[A-Za-z0-9_-]{1,40}$/u;
 const LANG = /^[A-Za-z]{2,12}(?:-[A-Za-z0-9]{1,8})?$/u;
@@ -60,9 +67,24 @@ export interface CatalogHttpCall {
   body?: Record<string, unknown>;
 }
 
+export interface CatalogExportPlan {
+  uploadId: string;
+  proposed: Record<string, unknown>;
+  exportedAt: string;
+  moduleName: string;
+  itemId?: string;
+}
+
+export interface CatalogCopyPlan {
+  itemId: string;
+  moduleName: string;
+  version?: string;
+}
+
 export type CatalogPlan =
   | { ok: true; kind: 'call'; call: CatalogHttpCall }
-  | { ok: true; kind: 'not_implemented' }
+  | { ok: true; kind: 'export'; exportPlan: CatalogExportPlan }
+  | { ok: true; kind: 'copy'; copyPlan: CatalogCopyPlan }
   | { ok: false; statusCode: number; code: string; msg: string };
 
 export interface CatalogResult {
@@ -75,6 +97,8 @@ export interface CatalogCallOptions {
   caller: CatalogCaller;
   env?: Record<string, string | undefined>;
   moduleExists?: (moduleName: string) => boolean;
+  /** Draft folder `setContentsPart` uses. `catalogExport` reads the zip from here. */
+  uploads?: { base: string; scope: string };
 }
 
 /**
@@ -116,8 +140,9 @@ export function planCatalogCall(action: string, body: unknown, ctx: CatalogPlanC
     if (modulePlan.ok === false) return modulePlan;
     moduleName = modulePlan.moduleName;
   }
-  if (NOT_IMPLEMENTED.has(action)) {
-    return { ok: true, kind: 'not_implemented' };
+  if (action === 'catalogExport' || action === 'catalogCopy') {
+    if (!record || !moduleName) return fail(400, 'catalog.invalid_body', 'The catalog request is invalid');
+    return action === 'catalogExport' ? planExport(record, moduleName) : planCopy(record, moduleName);
   }
   if (!record) return fail(400, 'catalog.invalid_body', 'The catalog request is invalid');
   const userName = displayName(email, ctx.caller.name);
@@ -145,81 +170,178 @@ export async function callCatalog(
     moduleExists: options.moduleExists ?? ((moduleName) => projectModuleDirExists(projectId, moduleName)),
   });
   if (!plan.ok) return errorResult(plan.statusCode, plan.code, plan.msg);
-  if (plan.kind === 'not_implemented') {
-    return errorResult(501, 'catalog.not_implemented', 'This catalog action is not available yet');
-  }
+  if (plan.kind === 'export') return runCatalogExport(plan.exportPlan, options, projectOrgId, fetchImpl);
+  if (plan.kind === 'copy') return runCatalogCopy(plan.copyPlan, options, fetchImpl);
+  return runCatalogJson(action, plan.call, options, fetchImpl);
+}
 
+async function runCatalogExport(
+  spec: CatalogExportPlan,
+  options: CatalogCallOptions,
+  projectOrgId: string | null,
+  fetchImpl: typeof fetch,
+): Promise<CatalogResult> {
+  const where = options.uploads;
+  if (!where) {
+    console.error('[cbe:catalog] export has no upload scope');
+    return errorResult(400, 'catalog.invalid_upload', 'The upload is not available');
+  }
   const env = options.env ?? process.env;
-  const config = readCatalogConfig(projectId, env);
-  if (!config.token) {
-    return errorResult(503, 'catalog.not_configured', 'The catalog is not configured');
-  }
-  const token = config.token;
-  const controller = new AbortController();
-  const timeoutMs = timeoutOf(env);
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const headers: Record<string, string> = {
-      Accept: 'application/json',
-      Authorization: `Bearer ${token}`,
+    const assembled = assembleUploadBytes(where.base, options.projectId, where.scope, spec.uploadId, 'base64');
+    if (!assembled.ok) {
+      console.error(`[cbe:catalog] upload refused: ${assembled.msg}`);
+      return errorResult(400, 'catalog.invalid_upload', assembled.msg);
+    }
+    if (assembled.bytes.length > CBE_CATALOG_PACKAGE_MAX_BYTES) {
+      console.error('[cbe:catalog] package exceeds 10 MB');
+      return errorResult(413, 'catalog.package_too_large', 'The package exceeds 10 MB');
+    }
+    if (!projectOrgId) {
+      console.error('[cbe:catalog] project organization is missing');
+      return errorResult(503, 'catalog.not_configured', 'The catalog is not configured');
+    }
+    const config = loadCatalog(options.projectId, env);
+    if (!config.ok) return config.result;
+    const email = (options.caller.email ?? '').trim();
+    const request: Record<string, unknown> = {
+      userEmail: email,
+      userName: displayName(email, options.caller.name),
+      exportedAt: spec.exportedAt,
+      source: { orgId: projectOrgId, projectId: options.projectId, module: spec.moduleName },
+      proposed: spec.proposed,
     };
-    const init: RequestInit = {
-      method: plan.call.method,
-      redirect: 'manual',
-      signal: controller.signal,
-      headers,
-    };
-    if (plan.call.body) {
-      headers['Content-Type'] = 'application/json';
-      init.body = JSON.stringify(plan.call.body);
-    }
-    const response = await fetchImpl(`${config.url}${plan.call.path}`, init);
-    if (response.status >= 300 && response.status < 400) {
-      console.error('[cbe:catalog] transport unavailable: catalog redirect denied');
-      return errorResult(503, 'catalog.transport_unavailable', 'The catalog is unavailable');
-    }
-    const text = await response.text();
-    if (response.status >= 500) {
-      console.error(`[cbe:catalog] transport unavailable: sites status ${response.status}`);
-      return errorResult(503, 'catalog.transport_unavailable', 'The catalog is unavailable');
-    }
-    let parsed: unknown;
-    if (text === '') parsed = {};
-    else {
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        console.error('[cbe:catalog] transport unavailable: sites returned non-JSON');
-        return errorResult(503, 'catalog.transport_unavailable', 'The catalog is unavailable');
-      }
-    }
-    if (response.status === 401) {
-      // The project credential was refused: not the person's session, so it must not read as a login problem.
-      console.error('[cbe:catalog] the sites refused the project credential (401)');
-      return errorResult(503, 'catalog.credential_rejected', 'The catalog refused the project credential');
-    }
-    if (response.status >= 400) {
-      const refused = upstreamError(response.status, parsed, token);
-      console.info(`[cbe:catalog] sites refused ${action} status=${response.status} code=${String(refused.code)}`);
-      return { statusCode: response.status, body: refused };
-    }
-    if (response.status !== 200 && response.status !== 201) {
-      console.error(`[cbe:catalog] transport unavailable: sites status ${response.status}`);
-      return errorResult(503, 'catalog.transport_unavailable', 'The catalog is unavailable');
-    }
-    const forwarded = scrubValue(parsed, token);
-    const payload = forwarded && typeof forwarded === 'object' && !Array.isArray(forwarded)
-      ? { ...(forwarded as Record<string, unknown>) }
-      : {};
-    payload.statusCode = response.status;
-    return { statusCode: response.status, body: payload };
-  } catch (err) {
-    const reason = controller.signal.aborted ? 'catalog timed out' : safeReason(err, token);
-    console.error(`[cbe:catalog] transport unavailable: ${reason}`);
-    return errorResult(503, 'catalog.transport_unavailable', 'The catalog is unavailable');
+    if (spec.itemId) request.itemId = spec.itemId;
+    const form = new FormData();
+    // fetch sets the multipart boundary. The request Authorization is not copied.
+    form.append('request', JSON.stringify(request));
+    form.append('file', new Blob([new Uint8Array(assembled.bytes)], { type: 'application/zip' }), 'package.zip');
+    const sites = await requestSites('catalogExport', config.url, config.token, {
+      method: 'POST',
+      path: '/catalog/requests',
+      body: form,
+      json: false,
+    }, fetchImpl, timeoutOf(env));
+    if (!sites.ok) return sites.result;
+    return forwardSites(sites.status, sites.parsed, config.token);
   } finally {
-    clearTimeout(timer);
+    removeUploads(where.base, options.projectId, where.scope, [spec.uploadId]);
   }
+}
+
+async function runCatalogCopy(
+  spec: CatalogCopyPlan,
+  options: CatalogCallOptions,
+  fetchImpl: typeof fetch,
+): Promise<CatalogResult> {
+  const env = options.env ?? process.env;
+  const config = loadCatalog(options.projectId, env);
+  if (!config.ok) return config.result;
+  const email = (options.caller.email ?? '').trim();
+  const payload: Record<string, unknown> = {
+    userEmail: email,
+    userName: displayName(email, options.caller.name),
+  };
+  if (spec.version) payload.version = spec.version;
+  const sites = await requestSites('catalogCopy', config.url, config.token, {
+    method: 'POST',
+    path: `/catalog/items/${encodeURIComponent(spec.itemId)}/download`,
+    body: JSON.stringify(payload),
+    json: true,
+  }, fetchImpl, timeoutOf(env));
+  if (!sites.ok) return sites.result;
+  // The signed url is read from the raw body. scrubValue would drop it, and it never reaches the browser or a log.
+  const described = readPackageDownload(sites.parsed);
+  if (!described.ok) {
+    console.error(`[cbe:catalog] package unavailable: ${described.msg}`);
+    return errorResult(502, 'catalog.package_unavailable', described.msg);
+  }
+  const downloaded = await downloadPackage(described.url, config.token, fetchImpl, downloadTimeoutOf(env));
+  if (!downloaded.ok) return downloaded.result;
+  const actual = createHash('sha256').update(downloaded.bytes).digest('hex');
+  if (actual !== described.sha256) {
+    console.error('[cbe:catalog] package hash does not match');
+    return errorResult(502, 'catalog.package_unavailable', 'The package hash does not match');
+  }
+  return {
+    statusCode: sites.status,
+    body: {
+      statusCode: sites.status,
+      version: scrubString(described.version, config.token),
+      sha256: described.sha256,
+      sizeBytes: downloaded.bytes.length,
+      firstCopyOfProject: described.firstCopyOfProject,
+      encoding: 'base64',
+      data: downloaded.bytes.toString('base64'),
+    },
+  };
+}
+
+async function runCatalogJson(
+  action: string,
+  call: CatalogHttpCall,
+  options: CatalogCallOptions,
+  fetchImpl: typeof fetch,
+): Promise<CatalogResult> {
+  const env = options.env ?? process.env;
+  const config = loadCatalog(options.projectId, env);
+  if (!config.ok) return config.result;
+  const sites = await requestSites(action, config.url, config.token, {
+    method: call.method,
+    path: call.path,
+    body: call.body ? JSON.stringify(call.body) : undefined,
+    json: Boolean(call.body),
+  }, fetchImpl, timeoutOf(env));
+  if (!sites.ok) return sites.result;
+  return forwardSites(sites.status, sites.parsed, config.token);
+}
+
+function planExport(record: Record<string, unknown>, moduleName: string): CatalogPlan {
+  const uploadId = record.uploadId;
+  if (typeof uploadId !== 'string' || !UPLOAD_ID.test(uploadId)) {
+    return fail(400, 'catalog.invalid_upload', 'uploadId is invalid');
+  }
+  const exportedAt = record.exportedAt;
+  if (typeof exportedAt !== 'string' || !ISO_WITH_ZONE.test(exportedAt) || Number.isNaN(Date.parse(exportedAt))) {
+    return fail(400, 'catalog.invalid_body', 'exportedAt must be an ISO date with a timezone');
+  }
+  const proposed = record.proposed;
+  if (!proposed || typeof proposed !== 'object' || Array.isArray(proposed)) {
+    return fail(400, 'catalog.invalid_body', 'proposed is invalid');
+  }
+  let itemId: string | undefined;
+  if (record.itemId !== undefined && record.itemId !== null && record.itemId !== '') {
+    const parsed = itemIdOf(record.itemId);
+    if (!parsed) return fail(400, 'catalog.invalid_body', 'itemId is invalid');
+    itemId = parsed;
+  }
+  return {
+    ok: true,
+    kind: 'export',
+    exportPlan: {
+      uploadId,
+      proposed: proposed as Record<string, unknown>,
+      exportedAt,
+      moduleName,
+      ...(itemId ? { itemId } : {}),
+    },
+  };
+}
+
+function planCopy(record: Record<string, unknown>, moduleName: string): CatalogPlan {
+  const itemId = itemIdOf(record.itemId);
+  if (!itemId) return fail(400, 'catalog.invalid_body', 'itemId is invalid');
+  let version: string | undefined;
+  if (record.version !== undefined && record.version !== null && record.version !== '') {
+    const taken = takeString(record, 'version', 80);
+    if (!taken.ok) return fail(400, 'catalog.invalid_body', taken.msg);
+    version = taken.value;
+  }
+  return {
+    ok: true,
+    kind: 'copy',
+    copyPlan: { itemId, moduleName, ...(version ? { version } : {}) },
+  };
 }
 
 function planAction(
@@ -421,6 +543,214 @@ function errorResult(statusCode: number, code: string, msg: string): CatalogResu
 function timeoutOf(env: Record<string, string | undefined>): number {
   const raw = Number(env.CBE_CATALOG_TIMEOUT_MS ?? CBE_CATALOG_TIMEOUT_MS);
   return Number.isFinite(raw) && raw > 0 ? raw : CBE_CATALOG_TIMEOUT_MS;
+}
+
+function downloadTimeoutOf(env: Record<string, string | undefined>): number {
+  const raw = Number(env.CBE_CATALOG_DOWNLOAD_TIMEOUT_MS ?? CBE_CATALOG_DOWNLOAD_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0 ? raw : CBE_CATALOG_DOWNLOAD_TIMEOUT_MS;
+}
+
+function loadCatalog(
+  projectId: number,
+  env: Record<string, string | undefined>,
+): { ok: true; url: string; token: string } | { ok: false; result: CatalogResult } {
+  const config = readCatalogConfig(projectId, env);
+  if (!config.token) return { ok: false, result: errorResult(503, 'catalog.not_configured', 'The catalog is not configured') };
+  return { ok: true, url: config.url, token: config.token };
+}
+
+function forwardSites(status: number, parsed: unknown, token: string): CatalogResult {
+  const forwarded = scrubValue(parsed, token);
+  const payload = forwarded && typeof forwarded === 'object' && !Array.isArray(forwarded)
+    ? { ...(forwarded as Record<string, unknown>) }
+    : {};
+  payload.statusCode = status;
+  return { statusCode: status, body: payload };
+}
+
+async function requestSites(
+  action: string,
+  baseUrl: string,
+  token: string,
+  call: { method: string; path: string; body?: BodyInit; json: boolean },
+  fetchImpl: typeof fetch,
+  timeoutMs: number,
+): Promise<{ ok: true; status: number; parsed: unknown } | { ok: false; result: CatalogResult }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      Authorization: `Bearer ${token}`,
+    };
+    const init: RequestInit = {
+      method: call.method,
+      redirect: 'manual',
+      signal: controller.signal,
+      headers,
+    };
+    if (call.body !== undefined) {
+      if (call.json) headers['Content-Type'] = 'application/json';
+      init.body = call.body;
+    }
+    const response = await fetchImpl(`${baseUrl}${call.path}`, init);
+    if (response.status >= 300 && response.status < 400) {
+      console.error('[cbe:catalog] transport unavailable: catalog redirect denied');
+      return { ok: false, result: errorResult(503, 'catalog.transport_unavailable', 'The catalog is unavailable') };
+    }
+    const text = await response.text();
+    if (response.status >= 500) {
+      console.error(`[cbe:catalog] transport unavailable: sites status ${response.status}`);
+      return { ok: false, result: errorResult(503, 'catalog.transport_unavailable', 'The catalog is unavailable') };
+    }
+    let parsed: unknown;
+    if (text === '') parsed = {};
+    else {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        console.error('[cbe:catalog] transport unavailable: sites returned non-JSON');
+        return { ok: false, result: errorResult(503, 'catalog.transport_unavailable', 'The catalog is unavailable') };
+      }
+    }
+    if (response.status === 401) {
+      // The project credential was refused: not the person's session, so it must not read as a login problem.
+      console.error('[cbe:catalog] the sites refused the project credential (401)');
+      return { ok: false, result: errorResult(503, 'catalog.credential_rejected', 'The catalog refused the project credential') };
+    }
+    if (response.status >= 400) {
+      const refused = upstreamError(response.status, parsed, token);
+      console.info(`[cbe:catalog] sites refused ${action} status=${response.status} code=${String(refused.code)}`);
+      return { ok: false, result: { statusCode: response.status, body: refused } };
+    }
+    if (response.status !== 200 && response.status !== 201) {
+      console.error(`[cbe:catalog] transport unavailable: sites status ${response.status}`);
+      return { ok: false, result: errorResult(503, 'catalog.transport_unavailable', 'The catalog is unavailable') };
+    }
+    return { ok: true, status: response.status, parsed };
+  } catch (err) {
+    const reason = controller.signal.aborted ? 'catalog timed out' : safeReason(err, token);
+    console.error(`[cbe:catalog] transport unavailable: ${reason}`);
+    return { ok: false, result: errorResult(503, 'catalog.transport_unavailable', 'The catalog is unavailable') };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Fields of the sites download, including the bucket address that must stay inside this process. */
+function readPackageDownload(parsed: unknown):
+  | { ok: true; url: string; version: string; sha256: string; firstCopyOfProject: boolean }
+  | { ok: false; msg: string } {
+  const record = asRecord(parsed);
+  if (!record) return { ok: false, msg: 'The catalog download is incomplete' };
+  const url = record.url;
+  if (typeof url !== 'string' || !/^https?:\/\//iu.test(url)) {
+    return { ok: false, msg: 'The catalog did not return a download address' };
+  }
+  const version = record.version;
+  if (typeof version !== 'string' || version.trim() === '' || version.trim().length > 80) {
+    return { ok: false, msg: 'The catalog download is incomplete' };
+  }
+  const sha = record.sha256;
+  if (typeof sha !== 'string' || !SHA256_HEX.test(sha)) {
+    return { ok: false, msg: 'The catalog download is incomplete' };
+  }
+  if (typeof record.firstCopyOfProject !== 'boolean') {
+    return { ok: false, msg: 'The catalog download is incomplete' };
+  }
+  return {
+    ok: true,
+    url,
+    version: version.trim(),
+    sha256: sha.toLowerCase(),
+    firstCopyOfProject: record.firstCopyOfProject,
+  };
+}
+
+async function downloadPackage(
+  url: string,
+  token: string,
+  fetchImpl: typeof fetch,
+  timeoutMs: number,
+): Promise<{ ok: true; bytes: Buffer } | { ok: false; result: CatalogResult }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchImpl(url, {
+      method: 'GET',
+      redirect: 'manual',
+      signal: controller.signal,
+      headers: { Accept: 'application/octet-stream' },
+    });
+    if (response.status >= 300 && response.status < 400) {
+      console.error('[cbe:catalog] package unavailable: download redirect denied');
+      return { ok: false, result: errorResult(502, 'catalog.package_unavailable', 'The package download was redirected') };
+    }
+    if (response.status !== 200 && response.status !== 201) {
+      const limited = await readCapped(response, 4_096);
+      const raw = limited.ok ? limited.bytes.toString('utf8') : '';
+      const reason = publicReason(raw || `download status ${response.status}`, token);
+      console.error(`[cbe:catalog] package unavailable: download status ${response.status}: ${reason}`);
+      return { ok: false, result: errorResult(502, 'catalog.package_unavailable', reason) };
+    }
+    const limited = await readCapped(response, CBE_CATALOG_PACKAGE_MAX_BYTES);
+    if (!limited.ok && limited.tooLarge) {
+      console.error('[cbe:catalog] package exceeds 10 MB');
+      return { ok: false, result: errorResult(413, 'catalog.package_too_large', 'The package exceeds 10 MB') };
+    }
+    if (!limited.ok) {
+      const reason = publicReason(limited.msg, token);
+      console.error(`[cbe:catalog] package unavailable: ${reason}`);
+      return { ok: false, result: errorResult(502, 'catalog.package_unavailable', reason) };
+    }
+    return { ok: true, bytes: limited.bytes };
+  } catch (err) {
+    const timedOut = controller.signal.aborted;
+    const reason = timedOut ? 'The package download timed out' : publicReason(safeReason(err, token), token);
+    console.error(`[cbe:catalog] package unavailable: ${timedOut ? 'download timed out' : reason}`);
+    return { ok: false, result: errorResult(502, 'catalog.package_unavailable', reason) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function readCapped(
+  response: Response,
+  max: number,
+): Promise<{ ok: true; bytes: Buffer } | { ok: false; tooLarge: boolean; msg: string }> {
+  const declared = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > max) {
+    return { ok: false, tooLarge: true, msg: 'The package exceeds 10 MB' };
+  }
+  const reader = response.body?.getReader();
+  if (!reader) {
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length > max) return { ok: false, tooLarge: true, msg: 'The package exceeds 10 MB' };
+    return { ok: true, bytes };
+  }
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const step = await reader.read();
+      if (step.done) break;
+      if (!step.value) continue;
+      if (total + step.value.byteLength > max) {
+        await reader.cancel();
+        return { ok: false, tooLarge: true, msg: 'The package exceeds 10 MB' };
+      }
+      chunks.push(Buffer.from(step.value));
+      total += step.value.byteLength;
+    }
+  } catch (err) {
+    return { ok: false, tooLarge: false, msg: err instanceof Error ? err.message : 'The package download failed' };
+  }
+  return { ok: true, bytes: Buffer.concat(chunks, total) };
+}
+
+function publicReason(text: string, token: string): string {
+  const clean = redactUrls(scrubString(text, token)).replace(/\s+/gu, ' ').trim().slice(0, 200);
+  return clean === '' ? 'The package download failed' : clean;
 }
 
 function safeReason(err: unknown, token: string): string {
