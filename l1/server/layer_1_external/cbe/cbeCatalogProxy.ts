@@ -32,7 +32,7 @@ export const CBE_CATALOG_DOWNLOAD_TIMEOUT_MS = 60_000;
 /** Both directions: the zip the browser uploads and the zip the bucket returns. */
 export const CBE_CATALOG_PACKAGE_MAX_BYTES = 10_485_760;
 
-const MODULE_ACTIONS = new Set<CatalogAction>(['catalogExport', 'catalogExported', 'catalogCopy']);
+const MODULE_ACTIONS = new Set<CatalogAction>(['catalogExport', 'catalogExported']);
 const MODULE_NAME = /^[A-Za-z0-9_-]{1,100}$/u;
 const UPLOAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const ISO_WITH_ZONE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/u;
@@ -134,15 +134,21 @@ export function planCatalogCall(action: string, body: unknown, ctx: CatalogPlanC
     return fail(403, 'catalog.forbidden_organization', 'The session organization does not match this project');
   }
   const record = asRecord(body);
+  if (action === 'catalogCopy') {
+    const modulePlan = copyModuleOf(record, ctx.moduleExists);
+    if (modulePlan.ok === false) return modulePlan;
+    if (!record) return fail(400, 'catalog.invalid_body', 'The catalog request is invalid');
+    return planCopy(record, modulePlan.moduleName);
+  }
   let moduleName: string | undefined;
   if (MODULE_ACTIONS.has(action)) {
     const modulePlan = moduleOf(record, ctx.moduleExists);
     if (modulePlan.ok === false) return modulePlan;
     moduleName = modulePlan.moduleName;
   }
-  if (action === 'catalogExport' || action === 'catalogCopy') {
+  if (action === 'catalogExport') {
     if (!record || !moduleName) return fail(400, 'catalog.invalid_body', 'The catalog request is invalid');
-    return action === 'catalogExport' ? planExport(record, moduleName) : planCopy(record, moduleName);
+    return planExport(record, moduleName);
   }
   if (!record) return fail(400, 'catalog.invalid_body', 'The catalog request is invalid');
   const userName = displayName(email, ctx.caller.name);
@@ -468,6 +474,22 @@ function moduleOf(
   const moduleName = record?.module;
   if (typeof moduleName !== 'string' || !MODULE_NAME.test(moduleName) || !moduleExists(moduleName)) {
     return fail(400, 'catalog.invalid_module', 'The module is not part of this project');
+  }
+  return { ok: true, moduleName };
+}
+
+/** Copy creates a new module. Syntax only; an existing `l4/<module>` is 409. */
+function copyModuleOf(
+  record: Record<string, unknown> | null,
+  moduleExists: (moduleName: string) => boolean,
+): { ok: true; moduleName: string } | CatalogPlan & { ok: false } {
+  const moduleName = record?.module;
+  if (typeof moduleName !== 'string' || !MODULE_NAME.test(moduleName)) {
+    return fail(400, 'catalog.invalid_module', 'The module name is invalid');
+  }
+  if (moduleExists(moduleName)) {
+    console.info('[cbe:catalog] copy refused: module already exists');
+    return fail(409, 'catalog.module_exists', 'The module already exists in this project');
   }
   return { ok: true, moduleName };
 }
