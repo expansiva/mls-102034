@@ -596,7 +596,7 @@ async function requestSites(
   action: string,
   baseUrl: string,
   token: string,
-  call: { method: string; path: string; body?: BodyInit; json: boolean },
+  call: { method: string; path: string; body?: RequestInit['body']; json: boolean },
   fetchImpl: typeof fetch,
   timeoutMs: number,
 ): Promise<{ ok: true; status: number; parsed: unknown } | { ok: false; result: CatalogResult }> {
