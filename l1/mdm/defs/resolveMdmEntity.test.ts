@@ -194,8 +194,8 @@ test('(T3) the platform Person resolves to five branches and seventeen links', (
   assert.equal(view.capabilities.find(item => item.id === 'locate.semantic')?.platform, 'missing');
   assert.equal(view.capabilities.find(item => item.id === 'link')?.platform, 'ready');
 
-  // A field the engine writes is `derived`, never an editable platform field.
-  assert.equal(child(branch(view, 'identification'), 'tags').derived, true);
+  // A field the engine writes is filled by the system, never an editable platform field.
+  assert.equal(child(branch(view, 'identification'), 'tags').filledBy, 'system');
   assert.equal(child(branch(view, 'identification'), 'name').path, 'details.identification.name');
 });
 
@@ -524,4 +524,21 @@ test('no platform field carries both derived and filledBy', () => {
   walk(mdm, 'mdm');
   walk(tdm, 'tdm');
   assert.deepEqual(both, []);
+});
+
+test('no field of mdm.defs or tdm.defs is derived', () => {
+  const derived: string[] = [];
+  const walk = (value: unknown, at: string): void => {
+    if (!value || typeof value !== 'object') return;
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => walk(item, `${at}[${index}]`));
+      return;
+    }
+    const record = value as { derived?: boolean };
+    if (record.derived === true) derived.push(at);
+    for (const [key, child] of Object.entries(record)) walk(child, `${at}.${key}`);
+  };
+  walk(mdm, 'mdm');
+  walk(tdm, 'tdm');
+  assert.deepEqual(derived, []);
 });

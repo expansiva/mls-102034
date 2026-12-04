@@ -43,8 +43,8 @@ export const mdm = {
 
   "record": {
     "fields": {
-      "id": { "type": "uuid", "required": true, "derived": true, "indexed": true, "description": "mdmId; stable through promotion and merge." },
-      "version": { "type": "integer", "required": true, "derived": true, "writePrecondition": true, "description": "Bumped by the engine on every write; optimistic concurrency." },
+      "id": { "type": "uuid", "required": true, "filledBy": "system", "indexed": true, "description": "mdmId; stable through promotion and merge." },
+      "version": { "type": "integer", "required": true, "filledBy": "system", "writePrecondition": true, "description": "Bumped by the engine on every write; optimistic concurrency." },
       "details": { "type": "object", "required": true, "groups": ["identification", "base", "<subtype>", "general", "<moduleId>"], "description": "The JSONB document, as a map of groups (see groups)." }
     },
     "displayField": "identification.name"
@@ -56,16 +56,16 @@ export const mdm = {
       "owner": "platform",
       "description": "Also columns of the index table; that is what makes them filterable and sortable. A field earns a column only when something has to filter or sort by it.",
       "fields": {
-        "subtype": { "type": "enum", "required": true, "derived": true, "indexed": true, "values": ["Person", "Company", "ContactChannel", "Animal", "Product", "Service", "Location", "BankAccount", "Document", "AssetGeneric", "AssetVehicle", "AssetProperty", "AssetEquipment"], "description": "Which subtype this record is; it decides which subtype branch the document carries." },
+        "subtype": { "type": "enum", "required": true, "filledBy": "system", "indexed": true, "values": ["Person", "Company", "ContactChannel", "Animal", "Product", "Service", "Location", "BankAccount", "Document", "AssetGeneric", "AssetVehicle", "AssetProperty", "AssetEquipment"], "description": "Which subtype this record is; it decides which subtype branch the document carries." },
         "name": { "type": "string", "required": true, "indexed": true, "maxLength": 200, "description": "How a human recognises the record. The only text filter there is." },
-        "status": { "type": "enum", "required": true, "derived": true, "indexed": true, "values": ["Active", "Inactive", "Merged", "Blocked"] },
+        "status": { "type": "enum", "required": true, "filledBy": "system", "indexed": true, "values": ["Active", "Inactive", "Merged", "Blocked"] },
         "docType": { "type": "enum", "indexed": true, "values": ["SSN", "EIN", "Passport", "DriversLicense", "NationalId", "CPF", "CNPJ", "VAT", "Other"] },
         "docId": { "type": "string", "indexed": true, "description": "The document number itself. Unique with docType by design; the unique index does not exist yet, see knownDivergences." },
         "countryCode": { "type": "string", "required": true, "indexed": true, "maxLength": 2, "pattern": "^[A-Z]{2}$", "default": "US", "description": "ISO 3166-1 alpha-2. Says which country the document and the legal rules belong to." },
-        "tags": { "type": "string", "collection": true, "required": true, "derived": true, "description": "Module roles, as <moduleId>.<Entity>. Written by attachRole; this is how a module says the record is one of its own. A column with no index." },
-        "mergedInto": { "type": "string", "derived": true, "description": "On the loser of a merge, the mdmId of the winner. A column with no index." },
-        "createdAt": { "type": "string", "required": true, "derived": true, "indexed": true },
-        "updatedAt": { "type": "string", "required": true, "derived": true, "indexed": true }
+        "tags": { "type": "string", "collection": true, "required": true, "filledBy": "system", "description": "Module roles, as <moduleId>.<Entity>. Written by attachRole; this is how a module says the record is one of its own. A column with no index." },
+        "mergedInto": { "type": "string", "filledBy": "system", "description": "On the loser of a merge, the mdmId of the winner. A column with no index." },
+        "createdAt": { "type": "string", "required": true, "filledBy": "system", "indexed": true },
+        "updatedAt": { "type": "string", "required": true, "filledBy": "system", "indexed": true }
       }
     },
     "base": {
@@ -73,11 +73,11 @@ export const mdm = {
       "owner": "platform",
       "description": "What every record has, whatever its subtype, and which nothing filters by.",
       "fields": {
-        "moduleTypes": { "type": "string", "collection": true, "derived": true, "description": "The module roles again, kept for the engine and duplicating tags. Not a field for a reader; read tags." },
+        "moduleTypes": { "type": "string", "collection": true, "filledBy": "system", "description": "The module roles again, kept for the engine and duplicating tags. Not a field for a reader; read tags." },
         "aliases": { "type": "string", "collection": true, "required": true, "description": "Other names the same subject answers to: trade name, maiden name, nickname." },
         "addresses": { "type": "object", "of": "Address", "collection": true, "required": true },
-        "contacts": { "type": "object", "of": "ContactSummary", "collection": true, "required": true, "derived": true, "description": "Summary of the ContactChannel records linked by HasContact. A contact is a record, never a string on this one." },
-        "relationshipRefs": { "type": "object", "required": true, "derived": true, "description": "The compact keys the engine recomputes on every link and unlink. The key set is relationships[].compactKeys — it is not repeated here, and it is never written by hand." },
+        "contacts": { "type": "object", "of": "ContactSummary", "collection": true, "required": true, "filledBy": "system", "description": "Summary of the ContactChannel records linked by HasContact. A contact is a record, never a string on this one." },
+        "relationshipRefs": { "type": "object", "required": true, "filledBy": "system", "description": "The compact keys the engine recomputes on every link and unlink. The key set is relationships[].compactKeys — it is not repeated here, and it is never written by hand." },
         "notes": { "type": "string", "maxLength": 1000 }
       }
     },
@@ -106,7 +106,7 @@ export const mdm = {
       "stateOrProvince": { "type": "string", "description": "State, province, prefecture, or canton. For US use 2-letter code (CA, NY, TX)." },
       "postalCode": { "type": "string", "description": "ZIP, postcode, CEP, PIN — format varies by country. MDM does not enforce format." },
       "countryCode": { "type": "string", "required": true, "maxLength": 2, "pattern": "^[A-Z]{2}$", "default": "US", "description": "ISO 3166-1 alpha-2. Drives address format display in UI." },
-      "formatted": { "type": "string", "derived": true, "description": "Cached full address string as it would appear on an envelope. Async-generated. Avoids per-country format reconstruction at render time." },
+      "formatted": { "type": "string", "filledBy": "system", "description": "Cached full address string as it would appear on an envelope. Async-generated. Avoids per-country format reconstruction at render time." },
       "geolocation": { "type": "object", "of": "GeoPoint" },
       "isPrimary": { "type": "boolean", "required": true }
     },
@@ -382,7 +382,7 @@ export const mdm = {
 
   "knownDivergences": {
     "grouped-document": "The branches of this file are the target. The engine writes and reads a FLAT document today, so identification, base and the subtype branch are all one level.",
-    "contacts-written-from-input": "base.contacts is declared derived from HasContact and the engine still writes it raw from the input, duplicating relationshipRefs.contacts.",
+    "contacts-written-from-input": "base.contacts is filled by the system from HasContact and the engine still writes it raw from the input, duplicating relationshipRefs.contacts.",
     "module-types-duplicates-tags": "base.moduleTypes and identification.tags carry the same module roles. tags is the one with a column; moduleTypes is kept for the engine and should disappear.",
     "doc-unique-missing": "UNIQUE(docType, docId) is promised in defs/ontology.ts and absent from persistence.ts, so the two uniqueness rules are only partly enforced.",
     "privacy-consent-value": "PrivacyConsent (data) and PrivacyConsentValue (interface) declare different fields; the same is true of Address and ContactSummary.",

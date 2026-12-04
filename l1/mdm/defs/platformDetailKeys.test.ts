@@ -9,9 +9,10 @@ import {
   MDM_PLATFORM_DETAIL_KEYS,
 } from '/_102034_/l1/mdm/defs/platformDetailKeys.js';
 import { MDM_GENERAL_NAMESPACE } from '/_102034_/l1/mdm/module.js';
+import { isEngineOwned } from '/_102034_/l2/mdm/resolveMdmEntity.js';
 import { mdm } from '/_102034_/l4/ontology/mdm.defs.js';
 
-type FieldDef = { derived?: boolean };
+type FieldDef = { derived?: boolean; filledBy?: string };
 type FieldGroup = { owner?: string; fields?: Record<string, FieldDef> };
 type SubtypeDef = { fields?: Record<string, FieldDef> };
 
@@ -53,14 +54,14 @@ function derivedCatalogNames(producers: CatalogProducers): string[] {
       continue;
     }
     for (const [fieldName, field] of Object.entries(group.fields ?? {})) {
-      if (field.derived === true && producers.has(fieldName)) {
+      if (isEngineOwned(field) && producers.has(fieldName)) {
         names.push(fieldName);
       }
     }
   }
   for (const subtype of Object.values(mdm.subtypes as Record<string, SubtypeDef>)) {
     for (const [fieldName, field] of Object.entries(subtype.fields ?? {})) {
-      if (field.derived === true && producers.has(fieldName)) {
+      if (isEngineOwned(field) && producers.has(fieldName)) {
         names.push(fieldName);
       }
     }

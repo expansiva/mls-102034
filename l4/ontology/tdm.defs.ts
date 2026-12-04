@@ -32,8 +32,8 @@ export const tdm = {
 
   "record": {
     "fields": {
-      "id": { "type": "uuid", "required": true, "derived": true, "indexed": true, "description": "The row id, written by the engine. Every foreign key that points at this table points at it." },
-      "version": { "type": "integer", "required": true, "derived": true, "description": "Optimistic concurrency counter of the row. Declared on every table; see knownDivergences for what the engine does with it today." },
+      "id": { "type": "uuid", "required": true, "filledBy": "system", "indexed": true, "description": "The row id, written by the engine. Every foreign key that points at this table points at it." },
+      "version": { "type": "integer", "required": true, "filledBy": "system", "description": "Optimistic concurrency counter of the row. Declared on every table; see knownDivergences for what the engine does with it today." },
       "<column>": { "type": "string", "indexed": true, "description": "One key per column the module declares. A field is a column ONLY when something filters, sorts, deduplicates or searches by it: the foreign keys, the lifecycle status, the dates and the values a list really orders by. A column with no index does not belong here." },
       "details": { "type": "object", "required": true, "description": "The JSONB document with everything else: free text, amounts that are only displayed, nested objects and the collections embedded by composition. Nothing filters by what is inside it." }
     }
