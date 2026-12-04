@@ -31,7 +31,10 @@ import type {
 /** How ready the platform is, read from the tail of the catalog sentence. A badge, never a gate. */
 export type OntologyPlatformStatus = 'ready' | 'partial' | 'missing';
 
-/** Who writes the field. `derived` wins over `platform`: the engine owns it, so no form may offer it. */
+/**
+ * Who writes the field. `derived` = the engine owns it, because it is calculated (`derived`) or filled
+ * by the system (`filledBy`). It wins over `platform`: no form may offer it.
+ */
 export type OntologyOrigin = 'platform' | 'module' | 'derived';
 
 export interface OntologyValue {
@@ -50,6 +53,8 @@ export interface OntologyNode {
   nullable: boolean;
   collection: boolean;
   derived: boolean;
+  /** Copied when the field says the system fills a stored value. */
+  filledBy?: 'system';
   indexed: boolean;
   unique: boolean;
   /** Reusable value type of `mdm.types`. */
@@ -146,6 +151,11 @@ export function readPlatformStatus(sentence: string): OntologyPlatformStatus | u
   return found ? (found[1] as OntologyPlatformStatus) : undefined;
 }
 
+/** The engine owns the field: calculated on read, or filled by the system. */
+export function isEngineOwned(field: { derived?: boolean; filledBy?: string } | undefined): boolean {
+  return field?.derived === true || field?.filledBy !== undefined;
+}
+
 function uncapitalize(name: string): string {
   return name ? name[0].toLowerCase() + name.slice(1) : name;
 }
@@ -178,6 +188,7 @@ function toNode(id: string, field: AnyField, parentPath: string): OntologyNode {
     indexed: wide.indexed === true,
     unique: wide.unique === true,
   };
+  if (wide.filledBy) node.filledBy = wide.filledBy;
   if (wide.of) node.of = wide.of;
   if (wide.to) node.to = wide.to as readonly string[];
   const values = normalizeValues(wide.values);
@@ -330,7 +341,7 @@ function markAgainstPlatform(node: OntologyNode, platformField: MdmDefField | un
     node.origin = 'module';
     return;
   }
-  node.origin = node.derived || platformField.derived === true ? 'derived' : 'platform';
+  node.origin = isEngineOwned(node) || isEngineOwned(platformField) ? 'derived' : 'platform';
   const mine = node.values;
   const theirs = normalizeValues(platformField.values);
   if (mine && theirs && mine.length < theirs.length) {
@@ -363,7 +374,7 @@ export function resolveModuleEntity(
     .map(([id, field]) => {
       const node = toNode(id, field, '');
       if (subtype) markAgainstPlatform(node, mdm.record.fields[id]);
-      else node.origin = node.derived ? 'derived' : 'module';
+      else node.origin = isEngineOwned(node) ? 'derived' : 'module';
       return node;
     });
 
@@ -374,7 +385,7 @@ export function resolveModuleEntity(
     // On a role the branches of the document are the platform's; on a module table `details` is flat.
     if (entity.kind !== 'role') {
       // A module table (`Consulta`): `details` holds plain fields, not branches.
-      node.origin = node.derived ? 'derived' : 'module';
+      node.origin = isEngineOwned(node) ? 'derived' : 'module';
       if (group.fields) node.children = childrenOf(group.fields, node.path);
       details.push(node);
       continue;
@@ -386,7 +397,7 @@ export function resolveModuleEntity(
       const child = toNode(id, field, node.path);
       if (field.fields) child.children = childrenOf(field.fields, child.path);
       if (isNamespace) {
-        child.origin = child.derived ? 'derived' : 'module';
+        child.origin = isEngineOwned(child) ? 'derived' : 'module';
         // rule-identity-never-in-namespace: the namespace may not redeclare what the platform owns.
         if (ownedByPlatform.has(id)) child.conflict = true;
         return child;

@@ -21,12 +21,14 @@ import { fileURLToPath } from 'node:url';
 
 import type { MdmSubtypeName } from '/_102034_/l1/mdm/defs/ontologyTypes.js';
 import {
+  isEngineOwned,
   resolveModuleEntity,
   resolvePlatformEntity,
   type OntologyNode,
   type OntologyTreeView,
 } from '/_102034_/l2/mdm/resolveMdmEntity.js';
 import { mdm } from '/_102034_/l4/ontology/mdm.defs.js';
+import { tdm } from '/_102034_/l4/ontology/tdm.defs.js';
 import type { Ns5OntologyAnyEntity, Ns5OntologyEntityV3, Ns5OntologyIndexV3 } from '/_102035_/l2/solution/types.js';
 import { resolvableFieldPaths } from '/_102035_/l2/solution/ontologyPaths.js';
 import { ns5RuleEntries, ns5RuleRecord } from '/_102035_/l2/solution/rulesView.js';
@@ -481,4 +483,45 @@ test('(ns5_40 T1) every v3 entity of the module resolves its root and the tree o
     storage: { target: 'moduleDatabase', scope: 'module', idField: 'legadoId' },
   };
   assert.deepEqual(resolvableFieldPaths(v2), ['Legado', 'Legado.legadoId', 'Legado.nome']);
+});
+
+test('isEngineOwned is true only when the engine calculates or fills the field', () => {
+  assert.equal(isEngineOwned({}), false);
+  assert.equal(isEngineOwned({ derived: true }), true);
+  assert.equal(isEngineOwned({ filledBy: 'system' }), true);
+  assert.equal(isEngineOwned(undefined), false);
+});
+
+test('a module-table field filled by the system is engine-owned and keeps filledBy', () => {
+  const withFilled = {
+    ...agendaClinicaEntityConsulta,
+    record: {
+      fields: {
+        ...agendaClinicaEntityConsulta.record.fields,
+        bookedBy: { type: 'uuid', filledBy: 'system' as const },
+      },
+    },
+  } as unknown as Ns5OntologyEntityV3;
+  const node = resolveModuleEntity(withFilled, agendaIndex, mdm, agendaClinicaRules)
+    .columns.find(item => item.id === 'bookedBy');
+  assert.equal(node?.filledBy, 'system');
+  assert.equal(node?.derived, false);
+  assert.equal(node?.origin, 'derived');
+});
+
+test('no platform field carries both derived and filledBy', () => {
+  const both: string[] = [];
+  const walk = (value: unknown, at: string): void => {
+    if (!value || typeof value !== 'object') return;
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => walk(item, `${at}[${index}]`));
+      return;
+    }
+    const record = value as { derived?: boolean; filledBy?: string };
+    if (record.derived === true && record.filledBy !== undefined) both.push(at);
+    for (const [key, child] of Object.entries(record)) walk(child, `${at}.${key}`);
+  };
+  walk(mdm, 'mdm');
+  walk(tdm, 'tdm');
+  assert.deepEqual(both, []);
 });

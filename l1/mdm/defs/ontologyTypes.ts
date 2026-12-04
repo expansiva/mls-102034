@@ -55,8 +55,14 @@ export interface MdmDefField {
   unique?: true;
   /** Backed by a real index today (a column of `identification` without it is a column with no index). */
   indexed?: true;
-  /** The engine writes it; no form and no tool schema ever asks for it. */
+  /** Calculated when the row is read, never stored. */
   derived?: true;
+  /**
+   * The system fills it; the user never sends it. Open to other values in the future.
+   * `derived` = calculated when the row is read, never stored; `filledBy` = who fills a stored value.
+   * Absent = a person fills it.
+   */
+  filledBy?: 'system';
   /** A prior read must supply this engine-owned value when a record is written. */
   writePrecondition?: boolean;
   /** Only when it differs from the id. */
