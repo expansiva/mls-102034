@@ -94,7 +94,7 @@ export const mdmPlatformCatalog = {
     "meaning": "kind: mdm in a module ontology = a role of that module over a level-1 subtype",
     "tag": "<moduleId>.<EntityId>",
     "createOrAttach": [
-      "findByDocument(docType, docId) or findByContact(type, value)",
+      "findByDocument(docType, docId), or findByContact(type, value) and then its related('contactOwners')[0] — findByContact returns the channel, not the owner",
       "create({ details }) when absent — dedups by document, returns alreadyExists",
       "attachRole(mdmId, role, namespace?)"
     ],
