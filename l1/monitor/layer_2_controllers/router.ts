@@ -17,7 +17,7 @@ import { monitorProcessLoadHandler } from '/_102034_/l1/monitor/layer_2_controll
 import { monitorAppsMenuHandler, monitorConfigLoadHandler } from '/_102034_/l1/monitor/layer_2_controllers/configHandlers.js';
 import { monitorOperationsSummaryHandler } from '/_102034_/l1/monitor/layer_2_controllers/operationsHandlers.js';
 import { monitorRequestTraceLoadHandler } from '/_102034_/l1/monitor/layer_2_controllers/traceHandlers.js';
-import { monitorMessagesStatusHandler } from '/_102034_/l1/monitor/layer_2_controllers/messagesHandlers.js';
+import { monitorMessagesS3SelftestHandler, monitorMessagesStatusHandler } from '/_102034_/l1/monitor/layer_2_controllers/messagesHandlers.js';
 import {
   monitorLogsPageHandler,
   monitorLogsTailHandler,
@@ -62,6 +62,7 @@ export function createMonitorRouter(): Map<string, BffHandler> {
     ['monitor.logs.tail', monitorLogsTailHandler],
     ['monitor.logs.page', monitorLogsPageHandler],
     ['monitor.messages.status', monitorMessagesStatusHandler],
+    ['monitor.messages.s3Selftest', monitorMessagesS3SelftestHandler],
     // Generated BFF tests (devenv). run is gated to development inside the usecase.
     ['monitor.tests.list', monitorTestsListHandler],
     ['monitor.tests.run', monitorTestsRunHandler],

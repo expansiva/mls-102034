@@ -46,3 +46,27 @@ export interface MonitorMessagesStatusResponse {
   pm2: MonitorMessagesPm2Process[];
   pm2Error?: string;
 }
+
+export type MonitorS3SelftestStepName = 'sign' | 'preflight' | 'put' | 'get' | 'delete';
+
+export interface MonitorS3SelftestStep {
+  step: MonitorS3SelftestStepName;
+  ok: boolean;
+  ms: number;
+  status?: number;
+  /** Why it failed. `skipped` means the step did not run because an earlier one failed. */
+  reason?: string;
+}
+
+/** The cm's answer to `POST /api/v1/storage/selftest`. `ok: null` is the local driver: nothing to test. */
+export interface MonitorS3SelftestResponse {
+  ok: boolean | null;
+  driver: 's3' | 'local';
+  bucket?: string;
+  region?: string;
+  origin?: string;
+  key?: string;
+  steps: MonitorS3SelftestStep[];
+  /** Only with the local driver: why there is no test. */
+  skipped?: string;
+}
