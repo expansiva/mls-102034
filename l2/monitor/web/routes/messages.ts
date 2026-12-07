@@ -1,7 +1,7 @@
 /// <mls fileReference="_102034_/l2/monitor/web/routes/messages.ts" enhancement="_blank" />
 import { LitElement, html } from 'lit';
 import { execBff } from '/_102029_/l2/bffClient.js';
-import type { MonitorMessagesStatusResponse } from '/_102034_/l2/monitor/shared/contracts/messages.js';
+import type { MonitorMessagesStatusResponse, MonitorS3SelftestResponse } from '/_102034_/l2/monitor/shared/contracts/messages.js';
 import type { MonitorLogApp, MonitorLogPage, MonitorLogPageInput, MonitorLogStream } from '/_102034_/l2/monitor/shared/contracts/logs.js';
 import {
   applyMessagesLogsOlderPage,
@@ -24,6 +24,16 @@ import {
   startAtLocalToIso,
   type MessagesLogsState,
 } from '/_102034_/l2/monitor/web/routes/messagesLogsState.js';
+import {
+  beginS3Selftest,
+  createS3SelftestState,
+  failS3Selftest,
+  finishS3Selftest,
+  s3SelftestButtonDisabled,
+  s3SelftestOutcome,
+  s3StepIsSkipped,
+  type S3SelftestState,
+} from '/_102034_/l2/monitor/web/routes/s3SelftestState.js';
 import { messagesPageCopyLabels, messagesPageText } from '/_102034_/l2/monitor/web/routes/messagesText.js';
 
 const MESSAGE_LOG_SOURCES: ReadonlyArray<{
@@ -58,6 +68,7 @@ export class MonitorWebDesktopMessagesPage extends LitElement {
     draftText: { state: true },
     startAtError: { state: true },
     copyNotice: { state: true },
+    s3: { state: true },
   };
 
   status = 'Loading collab-messages...';
@@ -69,6 +80,8 @@ export class MonitorWebDesktopMessagesPage extends LitElement {
   draftText = '';
   startAtError = '';
   copyNotice = '';
+  /** The "Testar S3" result. Only on screen: the next click or a reload replaces it. */
+  s3: S3SelftestState = createS3SelftestState();
   private static sourceSeq = 0;
   private readonly sourceGroup = `monitor-messages-log-source-${++MonitorWebDesktopMessagesPage.sourceSeq}`;
 
@@ -106,6 +119,62 @@ export class MonitorWebDesktopMessagesPage extends LitElement {
     this.status = res.data.local
       ? `local instance at ${res.data.target}`
       : `this VM proxies /msg to ${res.data.target}`;
+  }
+
+  /** Only by this click: never at load, never on a timer. The cm takes up to about 50 s. */
+  private async runS3Selftest() {
+    const started = beginS3Selftest(this.s3);
+    if (started === this.s3) return;
+    this.s3 = started;
+    const res = await execBff<MonitorS3SelftestResponse>('monitor.messages.s3Selftest', {}, { mode: 'silent' });
+    this.s3 = res.ok && res.data
+      ? finishS3Selftest(res.data)
+      : failS3Selftest(res.error?.message ?? 'S3 selftest failed.');
+  }
+
+  private renderS3Selftest() {
+    if (!this.payload?.canS3Selftest) return null;
+    const text = messagesPageText();
+    const state = this.s3;
+    const disabled = s3SelftestButtonDisabled(state);
+    const result = state.phase === 'done' ? state.result : null;
+    const outcome = result ? s3SelftestOutcome(result) : null;
+    return html`
+      <article class="min-w-0 rounded-2xl border border-slate-200 bg-white px-4 py-2 text-sm shadow-sm" data-s3-selftest>
+        <div class="flex flex-wrap items-center gap-3">
+          <h2 class="text-base font-semibold text-slate-900">${text.s3Title}</h2>
+          <button
+            type="button"
+            class="rounded-lg bg-slate-900 px-3 py-1 text-sm font-medium text-white disabled:opacity-50"
+            ?disabled=${disabled}
+            @click=${() => { void this.runS3Selftest(); }}
+          >${disabled ? text.s3Running : text.s3Button}</button>
+          ${outcome === 'ok' ? html`<span class="font-medium text-emerald-800">${text.s3Ok}</span>` : null}
+          ${outcome === 'failed' ? html`<span class="font-medium text-rose-800">${text.s3Failed}</span>` : null}
+          ${outcome === 'notApplicable' ? html`<span class="text-slate-600">${text.s3NotApplicable}</span>` : null}
+          ${state.phase === 'error' ? html`<span class="font-medium text-rose-800">${state.message}</span>` : null}
+        </div>
+        ${result && outcome !== 'notApplicable'
+          ? html`
+              <p class="mt-1 flex flex-wrap items-baseline gap-x-4 gap-y-1 leading-6">
+                <span><span class="text-slate-500">${text.s3Bucket}</span> <span class="font-mono text-slate-900">${result.bucket ?? '—'}</span></span>
+                <span><span class="text-slate-500">${text.s3Region}</span> <span class="font-mono text-slate-900">${result.region ?? '—'}</span></span>
+                <span><span class="text-slate-500">${text.s3Origin}</span> <span class="font-mono text-slate-900">${result.origin ?? '—'}</span></span>
+              </p>
+              <ul class="mt-1 leading-6" aria-label=${text.s3Steps}>
+                ${result.steps.map((step) => html`
+                  <li class="${step.ok ? 'text-emerald-800' : s3StepIsSkipped(step) ? 'text-slate-500' : 'text-rose-800'}">
+                    <span class="font-mono">${step.step}</span>
+                    <span>${step.ok ? 'ok' : s3StepIsSkipped(step) ? text.s3StepSkipped : 'fail'}</span>
+                    <span class="font-mono text-xs">${step.ms} ms${step.status !== undefined ? ` · HTTP ${step.status}` : ''}</span>
+                    ${!step.ok && !s3StepIsSkipped(step) && step.reason ? html`<span>— ${step.reason}</span>` : null}
+                  </li>
+                `)}
+              </ul>
+            `
+          : null}
+      </article>
+    `;
   }
 
   private selectLogs(app: MonitorLogApp, stream: MonitorLogStream) {
@@ -265,6 +334,8 @@ export class MonitorWebDesktopMessagesPage extends LitElement {
             <span><span class="text-slate-500">instanceId</span> <span class="font-mono text-slate-900">${storage?.instanceId ?? '—'}</span></span>
           </p>
         </article>
+
+        ${this.renderS3Selftest()}
 
         ${payload?.local
           ? html`

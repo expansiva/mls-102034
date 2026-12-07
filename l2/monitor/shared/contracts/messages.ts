@@ -45,6 +45,8 @@ export interface MonitorMessagesStatusResponse {
   ready: MonitorMessagesReady;
   pm2: MonitorMessagesPm2Process[];
   pm2Error?: string;
+  /** The caller is an admin of the app: only then the card shows the button "Testar S3". */
+  canS3Selftest?: boolean;
 }
 
 export type MonitorS3SelftestStepName = 'sign' | 'preflight' | 'put' | 'get' | 'delete';

@@ -10,7 +10,10 @@ import { isAppAdmin } from '/_102034_/l1/monitor/layer_3_usecases/externalSystem
 import { runS3Selftest, type S3SelftestDeps } from '/_102034_/l1/monitor/layer_3_usecases/s3SelftestUsecases.js';
 
 export function createMessagesStatusHandler(deps: MessagesStatusDeps = {}): BffHandler {
-  return async () => ok(await loadMessagesStatus(deps));
+  return async (input) => {
+    const status = await loadMessagesStatus(deps);
+    return ok({ ...status, canS3Selftest: isAppAdmin(input?.request?.meta?.verifiedAuthorities) });
+  };
 }
 
 export const monitorMessagesStatusHandler: BffHandler = createMessagesStatusHandler();

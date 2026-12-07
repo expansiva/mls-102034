@@ -2,7 +2,7 @@
 // rt366 s1: `monitor.messages.s3Selftest`. fetch is a fake; nothing touches the network.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createS3SelftestHandler } from '/_102034_/l1/monitor/layer_2_controllers/messagesHandlers.js';
+import { createMessagesStatusHandler, createS3SelftestHandler } from '/_102034_/l1/monitor/layer_2_controllers/messagesHandlers.js';
 import { createMonitorRouter } from '/_102034_/l1/monitor/layer_2_controllers/router.js';
 import type { IRequestEnvelope } from '/_102034_/l1/server/layer_2_controllers/contracts.js';
 
@@ -90,4 +90,14 @@ test('rt366 s3Selftest: no public domain does not call the cm', async () => {
 
 test('rt366 s3Selftest: the monitor router has the key', () => {
   assert.equal(createMonitorRouter().has('monitor.messages.s3Selftest'), true);
+});
+
+test('rt366 s2: the status tells the card whether the caller is admin (the button is drawn only then)', async () => {
+  const handler = createMessagesStatusHandler({
+    fetchFn: (async () => new Response('{}', { status: 200 })) as unknown as typeof fetch,
+    listPm2: () => [],
+    getTarget: () => 'http://127.0.0.1:8180',
+  });
+  assert.equal(((await handler(envelope(admin))).data as { canS3Selftest: boolean }).canS3Selftest, true);
+  assert.equal(((await handler(envelope(['monitor:viewer']))).data as { canS3Selftest: boolean }).canS3Selftest, false);
 });
