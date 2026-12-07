@@ -197,7 +197,7 @@ async function forward(request: FastifyRequest, reply: FastifyReply): Promise<vo
       headers,
       body: ['GET', 'HEAD'].includes(request.method)
         ? undefined
-        : Buffer.isBuffer(request.body) ? request.body : JSON.stringify(request.body ?? {}),
+        : Buffer.isBuffer(request.body) ? Uint8Array.from(request.body) : JSON.stringify(request.body ?? {}),
       redirect: 'manual',
     });
   } catch (err) {
