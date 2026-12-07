@@ -37,6 +37,7 @@ const helpModule = {
         route: '/slack/bot',
         source: 'l2/slack/web/bot.ts',
         componentTag: 'slack-bot',
+        titles: { en: 'Bot', 'pt-BR': 'Robô' },
         help: [{ stepId: 's1', title: { en: 'Connect' }, text: { en: 'Open the bot.' } }],
       },
       { pageId: 'audit', route: '/slack/audit', source: 'l2/slack/web/audit.ts', componentTag: 'slack-audit', help: [] },
@@ -54,4 +55,16 @@ test('buildRoutesFromModuleConfig leaves the help key out when the page has none
   const [, audit, plain] = buildRoutesFromModuleConfig('102047', helpModule);
   assert.equal('help' in audit, false);
   assert.equal('help' in plain, false);
+});
+
+test('buildRoutesFromModuleConfig copies page.titles to the route and leaves the key out when absent or empty', () => {
+  const [bot, audit, plain] = buildRoutesFromModuleConfig('102047', helpModule);
+  assert.deepEqual(bot.titles, { en: 'Bot', 'pt-BR': 'Robô' });
+  assert.equal('titles' in audit, false);
+  assert.equal('titles' in plain, false);
+  const [empty] = buildRoutesFromModuleConfig('102047', {
+    basePath: '/x',
+    frontend: { pages: [{ pageId: 'p', route: '/x/p', source: 'l2/x/p.ts', componentTag: 'x-p', titles: {} }] },
+  } as unknown as Parameters<typeof buildRoutesFromModuleConfig>[1]);
+  assert.equal('titles' in empty, false);
 });

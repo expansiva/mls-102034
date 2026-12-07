@@ -128,6 +128,7 @@ export function buildRoutesFromModuleConfig(projectId: string, moduleConfig: Pro
       tag: page.componentTag,
       title: page.title ?? navigation?.label ?? page.pageId,
       aliases,
+      ...(page.titles && Object.keys(page.titles).length > 0 ? { titles: page.titles } : {}),
       ...(page.help && page.help.length > 0 ? { help: page.help } : {}),
     };
   });

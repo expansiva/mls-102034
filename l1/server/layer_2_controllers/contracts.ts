@@ -139,6 +139,8 @@ export interface FrontendRouteRegistration {
   entrypoint: string;
   tag: string;
   title: string;
+  /** Title per module language, when the module has more than one. */
+  titles?: Record<string, string>;
   aliases?: string[];
   loadingKey?: string;
   preload?: boolean;
