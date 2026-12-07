@@ -195,7 +195,9 @@ async function forward(request: FastifyRequest, reply: FastifyReply): Promise<vo
     response = await fetch(url, {
       method: request.method,
       headers,
-      body: ['GET', 'HEAD'].includes(request.method) ? undefined : JSON.stringify(request.body ?? {}),
+      body: ['GET', 'HEAD'].includes(request.method)
+        ? undefined
+        : Buffer.isBuffer(request.body) ? request.body : JSON.stringify(request.body ?? {}),
       redirect: 'manual',
     });
   } catch (err) {
@@ -214,6 +216,24 @@ async function forward(request: FastifyRequest, reply: FastifyReply): Promise<vo
   reply.send(payload);
 }
 
+/** The collab-messages limit per attachment file (25 MB) plus a small margin for the transport. */
+export const ATTACHMENT_BODY_LIMIT = 25 * 1024 * 1024 + 64 * 1024;
+
+/**
+ * `PUT /msg/attachments/*` carries a file, not JSON: in its own scope the body is read as raw bytes for
+ * any Content-Type and forwarded as it came, through the same `forward` (same identity injection).
+ * Above the limit Fastify answers 413 before `forward` runs, so the upstream is not called.
+ */
+function registerAttachmentUpload(app: FastifyInstance): void {
+  void app.register(async (scope) => {
+    scope.removeAllContentTypeParsers();
+    scope.addContentTypeParser('*', { parseAs: 'buffer', bodyLimit: ATTACHMENT_BODY_LIMIT }, (_request, body, done) => {
+      done(null, body);
+    });
+    scope.put('/msg/attachments/*', { bodyLimit: ATTACHMENT_BODY_LIMIT }, forward);
+  });
+}
+
 export function registerMsgProxy(app: FastifyInstance): void {
   ensureEnvFileLoaded();
   const identity = serviceIdentityHeaders(process.env);
@@ -228,6 +248,7 @@ export function registerMsgProxy(app: FastifyInstance): void {
     console.info('[msgProxy] disabled (MSG_PROXY_ENABLED=false)');
     return;
   }
+  registerAttachmentUpload(app);
   app.all('/msg', forward);
   app.all('/msg/*', forward);
   // Identity/diagnostic endpoint of collab-messages: open /whoami in the
