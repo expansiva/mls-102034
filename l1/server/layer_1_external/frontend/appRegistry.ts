@@ -115,7 +115,7 @@ function normalizeProjectPageEntrypoint(projectId: string, source: string) {
   return toPublicImportPath(`./_${projectId}_/${normalizedSource}`);
 }
 
-function buildRoutesFromModuleConfig(projectId: string, moduleConfig: ProjectModuleConfig) {
+export function buildRoutesFromModuleConfig(projectId: string, moduleConfig: ProjectModuleConfig) {
   const pages = moduleConfig.frontend?.pages ?? [];
   const navigationById = new Map((moduleConfig.navigation ?? []).map((item) => [item.id, item]));
 
@@ -128,6 +128,7 @@ function buildRoutesFromModuleConfig(projectId: string, moduleConfig: ProjectMod
       tag: page.componentTag,
       title: page.title ?? navigation?.label ?? page.pageId,
       aliases,
+      ...(page.help && page.help.length > 0 ? { help: page.help } : {}),
     };
   });
 }

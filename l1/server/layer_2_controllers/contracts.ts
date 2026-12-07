@@ -3,6 +3,7 @@ import type { IDataRuntime } from '/_102034_/l1/server/layer_1_external/data/run
 import type { ICacheRuntime } from '/_102034_/l1/server/layer_1_external/cache/CacheRuntimeMemory.js';
 import type { MdmFacade } from '/_102034_/l1/mdm/layer_3_usecases/mdmFacade.js';
 import type { ConnectionContext } from '/_102034_/l2/shared/contracts/connections/types.js';
+import type { ProjectPageHelpStep } from '/_102029_/l2/runtimeConfigTypes.js';
 
 /**
  * What a route that serves an operation of a connection receives, next to the input: which operation, who the call is about
@@ -142,6 +143,7 @@ export interface FrontendRouteRegistration {
   loadingKey?: string;
   preload?: boolean;
   matchMode?: FrontendRouteMatchMode;
+  help?: ProjectPageHelpStep[];
 }
 
 export interface FrontendModuleShellPreferences {
