@@ -34,6 +34,7 @@ CREATED — that first bootstrap/publish is how a generated app is born usable, 
 `production` and `homologation` forbid is RE-seeding or resetting tables that already hold data;
 `development` and `presentation` reset freely. The runner-channel defence (`refuseTestWrite`) is about
 requests whose `source` is `test`, and provisioning does not travel through it.
+A test seed on a platform table follows the mode of the project that declared it.
 
 **Nothing manual per project.** For generated projects the whole per-project chain flows through the
 publish/bootstrap: creating the tables in the database the mode selects, plus the provisioning seeds. A

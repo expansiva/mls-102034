@@ -15,7 +15,7 @@ import type {
   TableSeedRows,
   ViewDefinition,
 } from '/_102034_/l1/server/layer_1_external/persistence/contracts.js';
-import { assertInitialSeed, readSeedPurpose } from '/_102034_/l1/server/layer_1_external/persistence/seedPolicy.js';
+import { assertInitialSeed, isPlatformSeedTable, readSeedPurpose } from '/_102034_/l1/server/layer_1_external/persistence/seedPolicy.js';
 import {
   applyProjectTableNamespace,
   isClientProjectType,
@@ -314,6 +314,21 @@ function rememberSeedOrigin(definition: ResolvedTableDefinition, origin: SeedExp
   definition.seedOrigins = [...(definition.seedOrigins ?? []), origin];
 }
 
+function rememberPlatformTestGroup(
+  definition: ResolvedTableDefinition,
+  origin: SeedExportOrigin,
+  rows: ReadonlyArray<Record<string, unknown>>,
+) {
+  const groups = definition.testSeedGroups ?? [];
+  const found = groups.find((group) => group.projectId === origin.projectId && group.moduleId === origin.moduleId);
+  if (found) {
+    found.rows = [...found.rows, ...rows];
+  } else {
+    groups.push({ projectId: origin.projectId, moduleId: origin.moduleId, rows: [...rows] });
+  }
+  definition.testSeedGroups = groups;
+}
+
 function applySeedRows(
   definitions: ResolvedTableDefinition[],
   seeds: ImportedSeed[],
@@ -354,6 +369,9 @@ function applySeedRows(
     const def = definitions.find((definition) => matchesTableLookup(definition, seed.seedFor));
     if (def) {
       def.seedRows = [...(def.seedRows ?? []), ...seed.rows];
+      if (isPlatformSeedTable(def)) {
+        rememberPlatformTestGroup(def, origin, seed.rows);
+      }
       rememberSeedOrigin(def, origin);
     } else {
       console.warn(`[persistence] seed target not found in ${source}: ${seed.seedFor}`);

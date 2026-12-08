@@ -120,7 +120,7 @@ test('monitor harvest keeps unmarked seeds in a test mode and drops them outside
     primaryKey: ['id'],
     seedRows: [{ id: 'legacy' }],
   };
-  const modes = { tableName: unmarked.tableName, logicalTableName: unmarked.logicalTableName, serverMode: 'production' as const };
+  const modes = { tableName: unmarked.tableName, logicalTableName: unmarked.logicalTableName };
   assert.deepEqual(
     selectMonitorSeedRows(unmarked, { ...modes, projectMode: 'presentation' }).map(row => row.id),
     ['legacy'],
@@ -141,7 +141,7 @@ test('monitor harvest takes initial in production and homologation, and both pur
     initialSeedRows: [{ id: 'br' }],
     seedRows: [{ id: 'br' }, { id: 'test-only' }],
   };
-  const base = { tableName: table.tableName, logicalTableName: table.logicalTableName, serverMode: 'production' as const };
+  const base = { tableName: table.tableName, logicalTableName: table.logicalTableName };
   for (const projectMode of ['production', 'homologation'] as const) {
     assert.deepEqual(
       selectMonitorSeedRows(table, { ...base, projectMode }).map(row => row.id),
@@ -156,7 +156,7 @@ test('monitor harvest takes initial in production and homologation, and both pur
   }
 });
 
-test('monitor harvest of a platform table follows serverMode', () => {
+test('monitor harvest of a platform table follows the declaring project mode', () => {
   const table = {
     tableName: 'mdm_documents',
     logicalTableName: 'mdm_documents',
@@ -166,13 +166,13 @@ test('monitor harvest of a platform table follows serverMode', () => {
     initialSeedRows: [{ id: 'doc-initial' }],
     seedRows: [{ id: 'doc-test' }],
   };
-  const base = { tableName: table.tableName, logicalTableName: table.logicalTableName, projectMode: 'production' as const };
+  const base = { tableName: table.tableName, logicalTableName: table.logicalTableName };
   assert.deepEqual(
-    selectMonitorSeedRows(table, { ...base, serverMode: 'presentation' }).map(row => row.id),
+    selectMonitorSeedRows(table, { ...base, projectMode: 'presentation' }).map(row => row.id),
     ['doc-initial', 'doc-test'],
   );
   assert.deepEqual(
-    selectMonitorSeedRows(table, { ...base, serverMode: 'production' }).map(row => row.id),
+    selectMonitorSeedRows(table, { ...base, projectMode: 'production' }).map(row => row.id),
     ['doc-initial'],
   );
 });
