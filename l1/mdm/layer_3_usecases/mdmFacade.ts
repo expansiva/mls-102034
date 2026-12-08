@@ -1,5 +1,10 @@
 /// <mls fileReference="_102034_/l1/mdm/layer_3_usecases/mdmFacade.ts" enhancement="_blank" />
 import { AppError, type RequestContext } from '/_102034_/l1/server/layer_2_controllers/contracts.js';
+import { organizationEventIdFor } from '/_102034_/l1/server/layer_1_external/events/moduleEventsIndex.js';
+import {
+  publishOrganizationEvent,
+  type OrganizationEventPayload,
+} from '/_102034_/l1/server/layer_1_external/events/publishModuleEvent.js';
 import { MdmDocumentEntity } from '/_102034_/l1/mdm/layer_3_usecases/internal/MdmDocumentStore.js';
 import { MdmRecordEntity } from '/_102034_/l1/mdm/layer_3_usecases/internal/MdmRecordStore.js';
 import { MdmRelationshipEntity } from '/_102034_/l1/mdm/layer_3_usecases/internal/MdmRelationshipStore.js';
@@ -473,22 +478,51 @@ async function assertPermanentEntityLinkEndpoints(
 export class MdmEntity {
   public constructor(private readonly ctx: RequestContext) {}
 
+  /** The write and the organization event share this transaction, so a failed write leaves no queue row. */
+  private inWrite<T>(work: (ctx: RequestContext) => Promise<T>): Promise<T> {
+    return this.ctx.data.runInTransaction(async (runtime) => {
+      const ctx: RequestContext = { ...this.ctx, data: runtime };
+      ctx.mdm = createMdmFacade(ctx);
+      return work(ctx);
+    });
+  }
+
+  private async publishCatalogEvent(ctx: RequestContext, on: string, result: MdmEntityWriteResult): Promise<void> {
+    const eventId = organizationEventIdFor(on);
+    const payload: OrganizationEventPayload = {
+      mdmId: result.mdmId,
+      version: result.version,
+      status: result.index.status,
+      tags: result.details.tags,
+    };
+    const published = await publishOrganizationEvent(eventId, payload, ctx);
+    if (!published.ok) {
+      throw new AppError('MDM_EVENT_NOT_PUBLISHED', published.message, 500, { code: published.code, eventId });
+    }
+  }
+
   public async create(input: MdmEntityCreateInput): Promise<MdmEntityWriteResult> {
     const details = prepareMdmWriteDetails(
       input.details as MdmEntityCreateDetails & Record<string, unknown>,
       this.ctx.moduleId,
     );
-    const created = await createEntity(this.ctx, {
-      detail: {
-        ...details,
-        status: details.status ?? 'Active',
-      } as CreateableMdmDetailInput,
+    return this.inWrite(async (ctx) => {
+      const created = await createEntity(ctx, {
+        detail: {
+          ...details,
+          status: details.status ?? 'Active',
+        } as CreateableMdmDetailInput,
+      });
+      const entity = await new MdmEntity(ctx).get({ mdmId: created.mdmId });
+      const result: MdmEntityWriteResult = {
+        ...entity,
+        alreadyExists: created.alreadyExists,
+      };
+      if (!created.alreadyExists) {
+        await this.publishCatalogEvent(ctx, 'MdmEntity.create', result);
+      }
+      return result;
     });
-    const entity = await this.get({ mdmId: created.mdmId });
-    return {
-      ...entity,
-      alreadyExists: created.alreadyExists,
-    };
   }
 
   public async get(input: MdmEntityGetInput): Promise<MdmEntityReadResult> {
@@ -502,16 +536,20 @@ export class MdmEntity {
   }
 
   public async update(input: MdmEntityUpdateInput): Promise<MdmEntityWriteResult> {
-    const patch = prepareMdmWriteDetails(
-      input.patch as Partial<MdmDetailRecord> & Record<string, unknown>,
-      this.ctx.moduleId,
-    );
-    await updateEntity(this.ctx, {
-      mdmId: input.mdmId,
-      expectedVersion: input.expectedVersion,
-      patch,
+    return this.inWrite(async (ctx) => {
+      const patch = prepareMdmWriteDetails(
+        input.patch as Partial<MdmDetailRecord> & Record<string, unknown>,
+        ctx.moduleId,
+      );
+      await updateEntity(ctx, {
+        mdmId: input.mdmId,
+        expectedVersion: input.expectedVersion,
+        patch,
+      });
+      const result = await new MdmEntity(ctx).get({ mdmId: input.mdmId });
+      await this.publishCatalogEvent(ctx, 'MdmEntity.update', result);
+      return result;
     });
-    return this.get({ mdmId: input.mdmId });
   }
 
   public async findByDocument(docType: string, docId: string): Promise<MdmEntityReadResult | null> {
@@ -577,14 +615,18 @@ export class MdmEntity {
   }
 
   public async inactivate(input: MdmEntityInactivateInput): Promise<MdmEntityWriteResult> {
-    await updateEntity(this.ctx, {
-      mdmId: input.mdmId,
-      expectedVersion: input.expectedVersion,
-      patch: {
-        status: 'Inactive',
-      },
+    return this.inWrite(async (ctx) => {
+      await updateEntity(ctx, {
+        mdmId: input.mdmId,
+        expectedVersion: input.expectedVersion,
+        patch: {
+          status: 'Inactive',
+        },
+      });
+      const result = await new MdmEntity(ctx).get({ mdmId: input.mdmId });
+      await this.publishCatalogEvent(ctx, 'MdmEntity.inactivate', result);
+      return result;
     });
-    return this.get({ mdmId: input.mdmId });
   }
 
   /**
@@ -595,16 +637,22 @@ export class MdmEntity {
    * Deliberately the exact mirror of `inactivate` — same optimistic version, same single-field patch —
    * because any asymmetry between the two halves shows up as a record that can be hidden and not
    * brought back.
+   *
+   * The catalogue has no event of its own for this half, so it publishes `mdmUpdated`.
    */
   public async reactivate(input: MdmEntityReactivateInput): Promise<MdmEntityWriteResult> {
-    await updateEntity(this.ctx, {
-      mdmId: input.mdmId,
-      expectedVersion: input.expectedVersion,
-      patch: {
-        status: 'Active',
-      },
+    return this.inWrite(async (ctx) => {
+      await updateEntity(ctx, {
+        mdmId: input.mdmId,
+        expectedVersion: input.expectedVersion,
+        patch: {
+          status: 'Active',
+        },
+      });
+      const result = await new MdmEntity(ctx).get({ mdmId: input.mdmId });
+      await this.publishCatalogEvent(ctx, 'MdmEntity.update', result);
+      return result;
     });
-    return this.get({ mdmId: input.mdmId });
   }
 
   public async delete(input: MdmEntityDeleteInput): Promise<MdmDeleteResult> {
