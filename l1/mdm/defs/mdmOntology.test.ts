@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { MDM_ENGINE_COMPAT_DETAIL_KEYS } from '/_102034_/l1/mdm/defs/platformDetailKeys.js';
 import { tableDefinitions } from '/_102034_/l1/mdm/persistence.js';
 import type { MdmSubtype } from '/_102034_/l1/mdm/defs/ontology.js';
-import type { InferMdmRecord, MdmSubtypeName } from '/_102034_/l1/mdm/defs/ontologyTypes.js';
+import type { InferMdmRecord, MdmDefField, MdmLanguage, MdmPlatformDefField, MdmSubtypeName } from '/_102034_/l1/mdm/defs/ontologyTypes.js';
 import { mdm } from '/_102034_/l4/ontology/mdm.defs.js';
 
 // --- the cross-references, checked by the compiler --------------------------
@@ -219,4 +219,55 @@ test('the catalogs point at things that exist', () => {
       assert.ok(!(fieldId in mdm.groups.base.fields), `${name}.${fieldId} repeats a base field`);
     }
   }
+});
+
+const IDENTIFICATION_TITLES = {
+  name: { 'pt-BR': 'Nome', en: 'Name', es: 'Nombre' },
+  docType: { 'pt-BR': 'Tipo de documento', en: 'Document type', es: 'Tipo de documento' },
+  docId: { 'pt-BR': 'Número do documento', en: 'Document number', es: 'Número de documento' },
+  countryCode: { 'pt-BR': 'País', en: 'Country', es: 'País' },
+} as const satisfies Record<string, Record<MdmLanguage, string>>;
+
+function isField(value: unknown): value is MdmDefField {
+  return !!value && typeof value === 'object' && 'type' in value;
+}
+
+test('only the four identification form fields carry a title in each product language', () => {
+  const languages: readonly MdmLanguage[] = ['pt-BR', 'en', 'es'];
+  const identification = mdm.groups.identification.fields;
+  for (const fieldId of Object.keys(IDENTIFICATION_TITLES) as (keyof typeof IDENTIFICATION_TITLES)[]) {
+    const titles = identification[fieldId].titles;
+    assert.ok(titles, `identification.${fieldId} has no titles`);
+    for (const language of languages) {
+      const text = titles[language];
+      assert.equal(typeof text, 'string', `identification.${fieldId}.titles.${language}`);
+      assert.ok(text && text.length > 0, `identification.${fieldId}.titles.${language} is empty`);
+    }
+    assert.deepEqual(titles, IDENTIFICATION_TITLES[fieldId], `identification.${fieldId}.titles`);
+  }
+
+  const titled: string[] = [];
+  const visit = (field: MdmDefField, path: string): void => {
+    if ((field as MdmPlatformDefField).titles) titled.push(path);
+    for (const [childId, child] of Object.entries(field.fields ?? {})) {
+      if (isField(child)) visit(child, `${path}.${childId}`);
+    }
+  };
+  for (const [fieldId, field] of Object.entries(mdm.record.fields)) visit(field, `record.${fieldId}`);
+  for (const [groupId, group] of Object.entries(mdm.groups)) {
+    if (!('fields' in group)) continue;
+    for (const [fieldId, field] of Object.entries(group.fields)) {
+      if (isField(field)) visit(field, `groups.${groupId}.${fieldId}`);
+    }
+  }
+  for (const [typeId, fields] of Object.entries(mdm.types)) {
+    for (const [fieldId, field] of Object.entries(fields)) visit(field, `types.${typeId}.${fieldId}`);
+  }
+  for (const [subtypeId, subtype] of Object.entries(mdm.subtypes)) {
+    for (const [fieldId, field] of Object.entries(subtype.fields)) visit(field, `subtypes.${subtypeId}.${fieldId}`);
+  }
+  assert.deepEqual(
+    titled.sort(),
+    (Object.keys(IDENTIFICATION_TITLES) as string[]).map(fieldId => `groups.identification.${fieldId}`).sort(),
+  );
 });

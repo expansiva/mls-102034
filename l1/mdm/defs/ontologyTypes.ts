@@ -27,6 +27,9 @@ export type MdmSubtypeName =
   | 'Person' | 'Company' | 'ContactChannel' | 'Animal' | 'Product' | 'Service' | 'Location'
   | 'BankAccount' | 'Document' | 'AssetGeneric' | 'AssetVehicle' | 'AssetProperty' | 'AssetEquipment';
 
+/** Product languages a platform field may be titled in. The keys match `productLanguages`. */
+export type MdmLanguage = 'pt-BR' | 'en' | 'es';
+
 /**
  * A field of the closed form. Absent flag = the default; `type` plus its own constraints carry everything,
  * so a constraint is never prose. `of` names a reusable type, `to` a record this one points at — both
@@ -72,6 +75,15 @@ export interface MdmDefField {
 
 export type MdmDefFields = Readonly<Record<string, MdmDefField>>;
 
+/**
+ * A platform field that serves modules of different languages, so it is titled once per product language.
+ * A reader uses `titles[language] ?? title ?? id`. Only a platform group field that appears on a module form
+ * carries it; a module field has a single `title`, in the module's own language.
+ */
+export interface MdmPlatformDefField extends MdmDefField {
+  titles?: Readonly<Partial<Record<MdmLanguage, string>>>;
+}
+
 /** Catalog entry. `from`/`to` are subtype names, so a typo is a compile error and not a dead link. */
 export interface MdmDefRelationship {
   type: string;
@@ -94,7 +106,7 @@ export interface MdmDefGroup {
   type: 'object';
   owner: 'platform' | 'organization' | 'module';
   description: string;
-  fields?: MdmDefFields;
+  fields?: Readonly<Record<string, MdmPlatformDefField>>;
   open?: true;
 }
 
