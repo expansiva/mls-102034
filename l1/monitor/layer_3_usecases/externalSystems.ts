@@ -23,6 +23,18 @@ export interface ExternalSystemsDeps {
   publicOrigin(): string;
   /** Is the test bench on (see `ExternalSettingsDeps.benchWritesGenerated`)? Absent: off. */
   benchWritesGenerated?(): boolean;
+  /** rt367: +1 on the epoch of the system, so the reads cached under the old configuration are not served again. Absent: no cache to tell. */
+  invalidateReads?(ref: ExternalRef): Promise<void>;
+}
+
+/** The configuration (a host, a base folder, a key) changes what a read returns and is not in the cache key. A failure here never hides the write. */
+async function configChanged(deps: ExternalSystemsDeps, ref: ExternalRef): Promise<void> {
+  if (!deps.invalidateReads) return;
+  try {
+    await deps.invalidateReads(ref);
+  } catch (error) {
+    console.warn(`[external] ${ref.systemId} cache epoch not bumped after a setting change: ${error instanceof Error ? error.name : 'error'}`);
+  }
 }
 
 export interface ExternalHostView {
@@ -188,6 +200,7 @@ export async function setExternalSetting(
 ): Promise<{ ok: true } | { ok: false; code: 'disabled' | 'refused' | 'generated' }> {
   const written = await deps.settings.set(ref, settingId, value, by);
   if (!written.ok) return written;
+  await configChanged(deps, ref);
   return { ok: true };
 }
 
@@ -197,5 +210,7 @@ export async function clearExternalSetting(
   settingId: string,
   by: string,
 ): Promise<{ ok: true } | { ok: false; code: 'refused' }> {
-  return deps.settings.clear(ref, settingId, by);
+  const cleared = await deps.settings.clear(ref, settingId, by);
+  if (cleared.ok) await configChanged(deps, ref);
+  return cleared;
 }
