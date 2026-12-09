@@ -6,6 +6,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequestContext } from '/_102034_/l1/server/layer_2_controllers/execBff.js';
+import type { RequestContext } from '/_102034_/l1/server/layer_2_controllers/contracts.js';
 import { AppError } from '/_102034_/l1/server/layer_2_controllers/contracts.js';
 import { handleHttpRequest } from '/_102034_/l1/server/layer_1_external/transport/http/startServer.js';
 import { assertPermanentAttachmentKey } from '/_102034_/l1/server/layer_1_external/storage/attachmentKey.js';
@@ -16,6 +17,8 @@ import {
 } from '/_102034_/l1/mdm/layer_3_usecases/attachmentUpload.js';
 
 const JPEG = Buffer.from('ffd8ffe000104a464946', 'hex').toString('base64');
+const JPEG_BYTES = Buffer.from('ffd8ffe000104a464946', 'hex');
+const DRAFT_SECRET = 'attachment-http-test-secret';
 
 test.beforeEach(() => {
   process.env.APP_ENV = 'development';
@@ -27,6 +30,44 @@ test.beforeEach(() => {
   delete process.env.S3_BUCKET;
   resetAttachmentStorage();
 });
+
+function draftHeaders(email: string): Record<string, string> {
+  const secret = process.env.COLLAB_DRAFT_IDENTITY_SECRET ?? DRAFT_SECRET;
+  const encoded = Buffer.from(JSON.stringify({
+    sub: `sub-${email}`,
+    email,
+    active_org: { id: 'org-test' },
+  })).toString('base64url');
+  return {
+    'x-collab-draft-identity-secret': secret,
+    'x-collab-draft-identity': encoded,
+  };
+}
+
+async function withVerifiedEmail<T>(run: () => Promise<T>): Promise<T> {
+  const previous = process.env.COLLAB_DRAFT_IDENTITY_SECRET;
+  if (!previous) process.env.COLLAB_DRAFT_IDENTITY_SECRET = DRAFT_SECRET;
+  try {
+    return await run();
+  } finally {
+    if (previous === undefined) delete process.env.COLLAB_DRAFT_IDENTITY_SECRET;
+    else process.env.COLLAB_DRAFT_IDENTITY_SECRET = previous;
+  }
+}
+
+async function personWithLogin(ctx: RequestContext, name: string, email: string): Promise<string> {
+  const created = await ctx.mdm.entity.create({
+    details: { subtype: 'Person', name, status: 'Active' },
+  });
+  await ctx.mdm.identity.setLogin(created.mdmId, email);
+  return created.mdmId;
+}
+
+function errorCode(body: unknown): string {
+  if (!body || typeof body !== 'object' || !('error' in body)) return '';
+  const error = (body as { error: { code?: string } | null }).error;
+  return error?.code ?? '';
+}
 
 function storage() {
   const store = new MemoryObjectStore();
@@ -90,7 +131,9 @@ test('a tmp key is refused — that prefix expires and would leave a dead mdm_at
 });
 
 test('POST /attachments then GET url never persists the signed path on the record', async () => {
+  await withVerifiedEmail(async () => {
   const ctx = createRequestContext();
+  const ownerId = await personWithLogin(ctx, 'Mia Owner', 'mia.owner@attachment.test');
   const pet = await ctx.mdm.entity.create({
     details: { subtype: 'Animal', name: 'Mia', tags: ['petShop'], moduleTypes: ['petShop.Pet'] },
   });
@@ -101,16 +144,71 @@ test('POST /attachments then GET url never persists the signed path on the recor
     mimeType: 'image/png',
     category: 'after',
     base64: Buffer.from('png').toString('base64'),
-  }, ctx);
+  }, ctx, draftHeaders('mia.owner@attachment.test'));
   assert.equal(posted.statusCode, 200);
   const body = posted.body as { ok: boolean; data: { record: { id: string; storageKey: string } } };
   assert.equal(body.ok, true);
   assert.match(body.data.record.storageKey, /^attachments\/102047\//u);
   assert.equal(JSON.stringify(body.data.record).includes('https://'), false);
 
-  const read = await handleHttpRequest('GET', `/attachments/${body.data.record.id}/url`, undefined, ctx);
+  const read = await handleHttpRequest('GET', `/attachments/${body.data.record.id}/url`, undefined, ctx, draftHeaders('mia.owner@attachment.test'));
   assert.equal(read.statusCode, 200);
   const readBody = read.body as { ok: boolean; data: { url: string; storageKey: string } };
   assert.equal(readBody.data.storageKey, body.data.record.storageKey);
   assert.equal(JSON.stringify(body.data.record).includes(readBody.data.url), false);
+  assert.equal((body.data.record as { uploadedBy?: string }).uploadedBy, ownerId);
+  });
+});
+
+test('only the uploader reads url and file; uploadedBy is the mdmId', async () => {
+  await withVerifiedEmail(async () => {
+  const ctx = createRequestContext();
+  const ownerId = await personWithLogin(ctx, 'Owner', 'owner@attachment.test');
+  const otherId = await personWithLogin(ctx, 'Other', 'other@attachment.test');
+  const posted = await handleHttpRequest('POST', '/attachments', {
+    entityType: 'MdmEntity',
+    entityId: 'entity-1',
+    fileName: 'before.jpg',
+    mimeType: 'image/jpeg',
+    base64: JPEG,
+  }, ctx, draftHeaders('owner@attachment.test'));
+  assert.equal(posted.statusCode, 200);
+  const record = (posted.body as { data: { record: { id: string; uploadedBy: string } } }).data.record;
+  assert.equal(record.uploadedBy, ownerId);
+  assert.notEqual(record.uploadedBy, 'owner@attachment.test');
+  assert.notEqual(ownerId, otherId);
+
+  const urlRead = await handleHttpRequest('GET', `/attachments/${record.id}/url`, undefined, ctx, draftHeaders('owner@attachment.test'));
+  assert.equal(urlRead.statusCode, 200);
+  const fileRead = await handleHttpRequest('GET', `/attachments/${record.id}/file`, undefined, ctx, draftHeaders('owner@attachment.test'));
+  assert.equal(fileRead.statusCode, 200);
+  assert.ok(Buffer.isBuffer(fileRead.body));
+  assert.deepEqual(fileRead.body, JPEG_BYTES);
+
+  for (const tail of ['url', 'file'] as const) {
+    const foreign = await handleHttpRequest('GET', `/attachments/${record.id}/${tail}`, undefined, ctx, draftHeaders('other@attachment.test'));
+    const missing = await handleHttpRequest('GET', `/attachments/missing-attachment/${tail}`, undefined, ctx, draftHeaders('owner@attachment.test'));
+    assert.equal(foreign.statusCode, 403);
+    assert.equal(missing.statusCode, 403);
+    assert.equal(errorCode(foreign.body), 'ATTACHMENT_FORBIDDEN');
+    assert.equal(JSON.stringify(foreign.body), JSON.stringify(missing.body));
+    assert.equal(JSON.stringify(missing.body).includes('not found'), false);
+    assert.equal(JSON.stringify(missing.body).includes(record.id), false);
+  }
+
+  const stranger = 'stranger@attachment.test';
+  const strangerCtx = createRequestContext(ctx.data);
+  const writeDenied = await handleHttpRequest('POST', '/attachments', {
+    entityType: 'MdmEntity',
+    entityId: 'entity-1',
+    fileName: 'before.jpg',
+    mimeType: 'image/jpeg',
+    base64: JPEG,
+  }, strangerCtx, draftHeaders(stranger));
+  const readDenied = await handleHttpRequest('GET', `/attachments/${record.id}/file`, undefined, strangerCtx, draftHeaders(stranger));
+  assert.equal(writeDenied.statusCode, 403);
+  assert.equal(readDenied.statusCode, 403);
+  assert.equal(errorCode(writeDenied.body), 'ATTACHMENT_FORBIDDEN');
+  assert.equal(errorCode(readDenied.body), 'ATTACHMENT_FORBIDDEN');
+  });
 });

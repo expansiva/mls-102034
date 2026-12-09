@@ -4,14 +4,16 @@
  * Dedicated binary door of the runtime. NOT `/execBff`: that envelope is JSON, is traced, and a
  * base64 body would blow the limits that already truncated payloads at 500 chars.
  *
- * POST /attachments     — base64 in, bytes to the project's permanent bucket (or local disk), then
- *                         `ctx.mdm.attachment.attach` with the storageKey. Never stores a URL.
+ * POST /attachments     — a person is required. base64 in, bytes to the project's permanent bucket
+ *                         (or local disk), then `ctx.mdm.attachment.attach` with uploadedBy = mdmId.
+ *                         Never stores a URL. The body stays entityType + entityId.
  * GET  /attachments/:id/url  — short-lived signed GET (S3) or same-origin file path (local).
  * GET  /attachments/:id/file — local bytes only.
+ * Both reads answer 403 unless uploadedBy is that person's mdmId. A missing id is the same 403.
  */
 import { AppError, type RequestContext } from '/_102034_/l1/server/layer_2_controllers/contracts.js';
 import { isBffAuthEnforced, resolveBffSession } from '/_102034_/l1/server/layer_1_external/auth/bffAuth.js';
-import { createDefaultRequestContext } from '/_102034_/l1/server/layer_2_controllers/execBff.js';
+import { applyVerifiedEmailToSession, createDefaultRequestContext } from '/_102034_/l1/server/layer_2_controllers/execBff.js';
 import {
   getAttachmentReadUrl, readLocalAttachmentBytes, uploadAttachment,
 } from '/_102034_/l1/mdm/layer_3_usecases/attachmentUpload.js';
@@ -46,16 +48,22 @@ export async function handleAttachmentHttp(
     const runtimeCtx = ctx ?? (session.claims
       ? withIdentity(createDefaultRequestContext(), session.claims.email, session.claims.sub)
       : createDefaultRequestContext());
+    const mdmId = await personMdmId(runtimeCtx, verifiedEmailOf(session.claims));
     const path = pathnameOf(url);
-    if (method === 'POST' && path === '/attachments') {
-      const input = parseUploadBody(body);
-      const result = await uploadAttachment(runtimeCtx, input);
-      return json(200, { ok: true, data: { record: result.record, localReason: result.localReason || undefined }, error: null });
-    }
     const match = ATTACHMENT_PATH.exec(path);
-    if (method === 'GET' && match) {
-      const id = match[1];
-      const tail = match[2] ?? 'url';
+    const isUpload = method === 'POST' && path === '/attachments';
+    const isRead = method === 'GET' && match !== null;
+    if (isUpload || isRead) {
+      if (!mdmId) return forbidden();
+      if (isUpload) {
+        const input = parseUploadBody(body);
+        const result = await uploadAttachment(runtimeCtx, { ...input, uploadedBy: mdmId });
+        return json(200, { ok: true, data: { record: result.record, localReason: result.localReason || undefined }, error: null });
+      }
+      const id = match?.[1] ?? '';
+      const record = await runtimeCtx.data.mdmAttachment.findOne({ where: { id } });
+      if (!record || record.deletedAt || record.uploadedBy !== mdmId) return forbidden();
+      const tail = match?.[2] ?? 'url';
       if (tail === 'file') {
         const file = await readLocalAttachmentBytes(runtimeCtx, id);
         return {
@@ -83,6 +91,27 @@ export async function handleAttachmentHttp(
       },
     });
   }
+}
+
+function verifiedEmailOf(claims: { email?: unknown } | undefined): string | undefined {
+  const email = typeof claims?.email === 'string' ? claims.email.trim() : '';
+  return email || undefined;
+}
+
+/** Verified e-mail → MDM person. No row leaves the session unchanged, and the route then refuses. */
+async function personMdmId(ctx: RequestContext, verifiedEmail: string | undefined): Promise<string | undefined> {
+  const session = await applyVerifiedEmailToSession(ctx, ctx.sessionContext, verifiedEmail);
+  ctx.sessionContext = session;
+  const mdmId = session.person?.mdmId.trim() ?? '';
+  return mdmId || undefined;
+}
+
+function forbidden(): AttachmentHttpResult {
+  return json(403, {
+    ok: false,
+    data: null,
+    error: { code: 'ATTACHMENT_FORBIDDEN', message: 'You cannot use this attachment.' },
+  });
 }
 
 function withIdentity(ctx: RequestContext, email: string | undefined, sub: string | undefined): RequestContext {

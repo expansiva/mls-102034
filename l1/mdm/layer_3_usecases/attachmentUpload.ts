@@ -26,6 +26,8 @@ export interface UploadAttachmentInput {
   category?: string | null;
   base64: string;
   details?: Record<string, unknown> | null;
+  /** Person mdmId. The HTTP body is not read for this; the route sets it after resolving the person. */
+  uploadedBy?: string;
 }
 
 export interface UploadAttachmentResult {
@@ -131,6 +133,7 @@ export async function uploadAttachment(
     storageKey,
     storageProvider: store.provider,
     category: input.category ?? null,
+    uploadedBy: input.uploadedBy,
     details: input.details ?? null,
   });
   return { record, bucket: buckets.permanent, localReason: buckets.localReason };
