@@ -1,4 +1,5 @@
 /// <mls fileReference="_102034_/l1/scripts/realDbProof.ts" enhancement="_blank" />
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer } from 'node:net';
@@ -35,6 +36,12 @@ const DEFAULT_PG_BIN = '/opt/homebrew/opt/postgresql@17/bin';
 const RESPONSE_LIMIT_BYTES = 2048;
 const DATABASE_NAME = 'proof';
 const CLUSTER_USER = 'proof';
+const SECRET_FIELD = /^(password|token)$/iu;
+
+interface CmCaseBucket {
+  calls: ProofCmCallSeen[];
+  misses: ProofCmInputMiss[];
+}
 
 const phrase = {
   binariesMissing: (bin: string) =>
@@ -203,15 +210,31 @@ interface DisposableCluster {
   stop: () => Promise<void>;
 }
 
+const cmCaseStorage = new AsyncLocalStorage<CmCaseBucket>();
+const patchedCmBenches = new WeakSet<CmBench>();
+
 export function redactSecrets(value: string): string {
   return value
     .replace(/postgres(?:ql)?:\/\/[^\s'"]+/giu, '[redacted]')
     .replace(/\b(?:password|token|secret|api[_-]?key)=\S+/giu, '[redacted]')
-    .replace(/\bBearer\s+\S+/giu, 'Bearer [redacted]');
+    .replace(/\bBearer\s+\S+/giu, 'Bearer [redacted]')
+    .replace(/"(password|token)"\s*:\s*"(?:\\.|[^"\\])*"/giu, '"$1":"[redacted]"');
+}
+
+export function redactStructuredSecrets(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => redactStructuredSecrets(item));
+  if (value !== null && typeof value === 'object') {
+    const next: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      next[key] = SECRET_FIELD.test(key) ? '[redacted]' : redactStructuredSecrets(item);
+    }
+    return next;
+  }
+  return value;
 }
 
 export function truncateResponse(value: unknown, maxBytes = RESPONSE_LIMIT_BYTES): unknown {
-  const raw = JSON.stringify(value);
+  const raw = JSON.stringify(redactStructuredSecrets(value));
   if (raw === undefined) return null;
   const safe = redactSecrets(raw);
   if (Buffer.byteLength(safe, 'utf8') <= maxBytes) {
@@ -293,7 +316,11 @@ export function judgeCase(input: {
   for (const [path, expected] of Object.entries(input.expect.equals ?? {})) {
     const actual = valueAt(input.payload, path);
     if (!sameJsonValue(actual, expected)) {
-      differences.push(`${path}: ${JSON.stringify(actual)} !== ${JSON.stringify(expected)}`);
+      const leaf = path.split('.').pop() ?? '';
+      const hide = SECRET_FIELD.test(leaf);
+      const left = hide ? '[redacted]' : redactStructuredSecrets(actual);
+      const right = hide ? '[redacted]' : redactStructuredSecrets(expected);
+      differences.push(`${path}: ${JSON.stringify(left)} !== ${JSON.stringify(right)}`);
     }
   }
   for (const row of input.expectedDeltas) {
@@ -302,7 +329,7 @@ export function judgeCase(input: {
   }
   const unique = [...new Set(differences)];
   if (unique.length === 0) return { verdict: 'ok', difference: '' };
-  return { verdict: 'diverge', difference: unique.join('; ') };
+  return { verdict: 'diverge', difference: redactSecrets(unique.join('; ')) };
 }
 
 function sameJsonValue(actual: unknown, expected: string | number | boolean | null): boolean {
@@ -352,6 +379,32 @@ function sameUnknown(actual: unknown, expected: unknown): boolean {
   return JSON.stringify(actual) === JSON.stringify(expected);
 }
 
+export async function withCmCaseContext<T>(fn: () => Promise<T>): Promise<{
+  value: T;
+  cmCalls: ProofCmCallSeen[];
+  inputMisses: ProofCmInputMiss[];
+}> {
+  const bucket: CmCaseBucket = { calls: [], misses: [] };
+  const value = await cmCaseStorage.run(bucket, fn);
+  return { value, cmCalls: bucket.calls, inputMisses: bucket.misses };
+}
+
+export function attachCmCaseContextToBench(bench: CmBench): void {
+  if (patchedCmBenches.has(bench)) return;
+  patchedCmBenches.add(bench);
+  const calls = bench.calls;
+  const originalPush = calls.push;
+  calls.push = function patchedPush(...items: typeof calls[number][]): number {
+    const bucket = cmCaseStorage.getStore();
+    if (bucket) {
+      for (const item of items) {
+        bucket.calls.push({ operationId: item.operationId, input: item.input });
+      }
+    }
+    return originalPush.apply(this, items as [typeof calls[number]]);
+  };
+}
+
 export function cmScriptOf(block: ProofCmBlock, inputMisses?: ProofCmInputMiss[]): CmScript {
   const recorded = inputMisses ?? [];
   const script: Record<string, (input: unknown) => ConnectionResult> = {};
@@ -363,7 +416,12 @@ export function cmScriptOf(block: ProofCmBlock, inputMisses?: ProofCmInputMiss[]
       const misses: string[] = [];
       const output = applyInputTemplates(answer.output, input, misses);
       if (misses.length === 0) return { ok: true, output: output as CmCallOperations[CmCallId]['output'] };
-      for (const path of misses) recorded.push({ operation, path });
+      const bucket = cmCaseStorage.getStore();
+      for (const path of misses) {
+        const miss = { operation, path };
+        if (bucket) bucket.misses.push(miss);
+        else recorded.push(miss);
+      }
       const path = misses[0] ?? '';
       return { ok: false, code: 'unavailable', message: phrase.cmInputMissing(path) };
     };
@@ -814,7 +872,9 @@ async function installProofCmBench(
     const people = await resolveCmPeople(file.cm.people, (name) => personByName(pool, name));
     const inputMisses: ProofCmInputMiss[] = [];
     try {
-      return { bench: installCmBench(projectId, cmScriptOf(file.cm, inputMisses), { people }), inputMisses };
+      const bench = installCmBench(projectId, cmScriptOf(file.cm, inputMisses), { people });
+      attachCmCaseContextToBench(bench);
+      return { bench, inputMisses };
     } catch (error) {
       setCmBenchForTests(undefined);
       throw error;
@@ -893,9 +953,8 @@ async function runOneCase(
   bench: CmBench | undefined,
   inputMisses: readonly ProofCmInputMiss[],
 ): Promise<RanCase> {
-  const from = bench?.calls.length ?? 0;
-  const fromMisses = inputMisses.length;
-  try {
+  const ran = await withCmCaseContext(async (): Promise<Omit<RanCase, 'cmCalls' | 'inputMisses'>> => {
+    try {
     const templated = applyCaseTemplates(proofCase.input, outputs);
     const input = await applySeedPersonRefs(templated, proofCase.seedPersonRef, (name) => personByName(pool, name));
     const actor = proofCase.actorName ? await personByName(pool, proofCase.actorName) : undefined;
@@ -926,8 +985,6 @@ async function runOneCase(
       payload,
       errorCode: errorCodeOf(executed.response),
       harnessError: null,
-      cmCalls: callsSince(bench, from),
-      inputMisses: inputMisses.slice(fromMisses),
     };
   } catch (error) {
     return {
@@ -937,10 +994,12 @@ async function runOneCase(
       payload: null,
       errorCode: null,
       harnessError: redactSecrets(error instanceof Error ? error.message : String(error)),
-      cmCalls: callsSince(bench, from),
-      inputMisses: inputMisses.slice(fromMisses),
     };
-  }
+    }
+  });
+  void inputMisses;
+  void bench;
+  return { ...ran.value, cmCalls: ran.cmCalls, inputMisses: ran.inputMisses };
 }
 
 function errorCodeOf(response: unknown): string | null {
@@ -1012,7 +1071,7 @@ function baseReport(
     statusCode,
     response,
     verdict,
-    difference,
+    difference: redactSecrets(difference),
     rows: [],
   };
 }
@@ -1108,13 +1167,24 @@ function assertBinaries(bin: string): void {
   }
 }
 
-async function startDisposableCluster(bin: string): Promise<DisposableCluster> {
+export interface StartDisposableClusterHooks {
+  onDir?: (dir: string) => void;
+  mkdirSocketDir?: (socketDir: string) => void;
+  reserveFreePort?: () => Promise<number>;
+}
+
+export async function startDisposableCluster(
+  bin: string,
+  hooks: StartDisposableClusterHooks = {},
+): Promise<DisposableCluster> {
   const dir = mkdtempSync(join(tmpdir(), 'collab-proof-'));
+  hooks.onDir?.(dir);
   const dataDir = join(dir, 'data');
   const socketDir = join(dir, 'run');
-  mkdirSync(socketDir);
-  const port = await reserveFreePort();
   try {
+    (hooks.mkdirSocketDir ?? ((path: string) => { mkdirSync(path); }))(socketDir);
+    const port = await (hooks.reserveFreePort ?? reserveFreePort)();
+    try {
     runPg(bin, 'initdb', ['-D', dataDir, '-U', CLUSTER_USER, '--auth=trust', '--no-instructions']);
     runPg(bin, 'pg_ctl', [
       '-D', dataDir,
@@ -1127,16 +1197,20 @@ async function startDisposableCluster(bin: string): Promise<DisposableCluster> {
     const ready = await waitUntilReady(bin, port);
     if (!ready) throw new ProofHarnessError(phrase.serverNotConfirmed);
     runPg(bin, 'createdb', ['-h', '127.0.0.1', '-p', String(port), '-U', CLUSTER_USER, DATABASE_NAME]);
+    } catch (error) {
+      await stopCluster(bin, dataDir, dir);
+      throw error;
+    }
+    return {
+      dir,
+      port,
+      url: `postgresql://${CLUSTER_USER}@127.0.0.1:${String(port)}/${DATABASE_NAME}`,
+      stop: () => stopCluster(bin, dataDir, dir),
+    };
   } catch (error) {
-    await stopCluster(bin, dataDir, dir);
+    if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
     throw error;
   }
-  return {
-    dir,
-    port,
-    url: `postgresql://${CLUSTER_USER}@127.0.0.1:${String(port)}/${DATABASE_NAME}`,
-    stop: () => stopCluster(bin, dataDir, dir),
-  };
 }
 
 async function reserveFreePort(): Promise<number> {

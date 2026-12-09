@@ -13,6 +13,7 @@ import { createRequestContext } from '/_102034_/l1/server/layer_2_controllers/ex
 import {
   applyCaseTemplates,
   applySeedPersonRefs,
+  attachCmCaseContextToBench,
   cmScriptOf,
   judgeCase,
   judgeCmCalls,
@@ -22,7 +23,9 @@ import {
   redactSecrets,
   resolveCmPeople,
   runRealDbProof,
+  startDisposableCluster,
   truncateResponse,
+  withCmCaseContext,
   type ProofCmInputMiss,
   type StoredCaseOutput,
 } from '/_102034_/l1/scripts/realDbProof.js';
@@ -88,6 +91,25 @@ test('the response in the report is cut at 2 KB and loses a database URL', () =>
   const small = truncateResponse({ url: 'postgresql://proof:secret@127.0.0.1:1/proof' });
   assert.equal(JSON.stringify(small).includes('postgresql://'), false);
   assert.equal(redactSecrets('Bearer abc.def token=zzz'), 'Bearer [redacted] [redacted]');
+  const secrets = truncateResponse({
+    password: 'fake-pass-xyz',
+    nested: { token: 'json-token-xyz' },
+    url: 'postgresql://proof:secret@127.0.0.1:1/proof',
+  });
+  const secretsText = JSON.stringify(secrets);
+  assert.equal(secretsText.includes('fake-pass-xyz'), false);
+  assert.equal(secretsText.includes('json-token-xyz'), false);
+  assert.equal(secretsText.includes('postgresql://'), false);
+  const judgedSecrets = judgeCase({
+    statusCode: 200,
+    payload: { password: 'fake-pass-xyz', nested: { token: 'json-token-xyz' } },
+    expect: { status: 200, equals: { password: 'other', 'nested.token': 'nope' } },
+    expectedDeltas: [],
+    measuredDeltas: [],
+  });
+  assert.equal(judgedSecrets.verdict, 'diverge');
+  assert.equal(judgedSecrets.difference.includes('fake-pass-xyz'), false);
+  assert.equal(judgedSecrets.difference.includes('json-token-xyz'), false);
 });
 
 test('a parallel step cites cases and does not invent one', () => {
@@ -267,6 +289,78 @@ test('cm script output replaces {{input.<path>}} and a missing path diverges', a
       inputMisses: misses,
     });
     assert.equal(judged.difference, 'cm bench: input.version missing');
+  } finally {
+    bench.restore();
+  }
+});
+
+test('cluster directory is removed when socket creation or loopback port reservation fails before initdb', async () => {
+  let socketDir = '';
+  await assert.rejects(
+    () => startDisposableCluster(DEFAULT_PG_BIN, {
+      onDir: (dir) => { socketDir = dir; },
+      mkdirSocketDir: () => { throw new Error('socket dir'); },
+    }),
+    /socket dir/u,
+  );
+  assert.notEqual(socketDir, '');
+  assert.equal(existsSync(socketDir), false);
+  let portDir = '';
+  await assert.rejects(
+    () => startDisposableCluster(DEFAULT_PG_BIN, {
+      onDir: (dir) => { portDir = dir; },
+      reserveFreePort: async () => {
+        throw new ProofHarnessError('The port was not confirmed free, so PostgreSQL was not started.');
+      },
+    }),
+    /port was not confirmed/u,
+  );
+  assert.notEqual(portDir, '');
+  assert.equal(existsSync(portDir), false);
+});
+
+test('overlapping cm interpolations keep calls and missing paths on their own case', async () => {
+  const file = parseProofFile({
+    module: 'manutencaoFrota',
+    cm: {
+      script: {
+        readAgent: { ok: true, output: { agentId: '{{input.agentId}}', version: '{{input.version}}' } },
+      },
+    },
+    cases: [{ id: '1', routine: 'manutencaoFrota.ordem.abrir', input: {}, expect: { status: 200 } }],
+  }, 'manutencaoFrota');
+  const block = file.cm;
+  if (!block) throw new Error('cm block missing');
+  const sharedMisses: ProofCmInputMiss[] = [];
+  const bench = installCmBench('102034', cmScriptOf(block, sharedMisses), { people: {} });
+  attachCmCaseContextToBench(bench);
+  try {
+    const ctx = createRequestContext();
+    ctx.requestMeta = { requestId: 'req-1', userId: 'u', source: 'message' } as typeof ctx.requestMeta;
+    const delayed = withCmCaseContext(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return runAsCallerModule('mdm', () => cm(ctx).readAgent({ agentId: 'ag-a' }));
+    });
+    const immediate = withCmCaseContext(async () => (
+      runAsCallerModule('mdm', () => cm(ctx).readAgent({ agentId: 'ag-b', version: 2 } as never))
+    ));
+    const [missingCase, okCase] = await Promise.all([delayed, immediate]);
+    assert.deepEqual(okCase.value, { ok: true, output: { agentId: 'ag-b', version: 2 } });
+    assert.deepEqual(missingCase.value, { ok: false, code: 'unavailable', message: 'cm bench: input.version missing' });
+    assert.deepEqual(missingCase.cmCalls.map((call) => call.input), [{ agentId: 'ag-a' }]);
+    assert.deepEqual(okCase.cmCalls.map((call) => call.input), [{ agentId: 'ag-b', version: 2 }]);
+    assert.deepEqual(missingCase.inputMisses, [{ operation: 'readAgent', path: 'version' }]);
+    assert.deepEqual(okCase.inputMisses, []);
+    assert.equal(
+      judgeCmCalls({
+        scripted: ['readAgent'],
+        calls: missingCase.cmCalls,
+        expectCmCalls: [],
+        inputMisses: missingCase.inputMisses,
+      }).difference,
+      'cm bench: input.version missing',
+    );
+    assert.equal(okCase.cmCalls.some((call) => call.operationId === 'notifyPerson'), false);
   } finally {
     bench.restore();
   }
