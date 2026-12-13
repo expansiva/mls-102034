@@ -81,18 +81,6 @@ describe('publishModuleEvent', () => {
     assert.equal(queued.length, 0);
   });
 
-  it('refuses an organization event even when the caller is organization', async () => {
-    const { publish, queued } = publisher(exampleEventIndex());
-    const result = await publish(
-      { module: 'organization', eventId: 'mdmCreated' },
-      { mdmId: 'm1' },
-      realContext({ moduleId: 'organization' }),
-    );
-    assert.equal(result.ok, false);
-    if (!result.ok) assert.equal(result.code, 'forbidden');
-    assert.equal(queued.length, 0);
-  });
-
   it('refuses an event the caller does not publish', async () => {
     const { publish, queued } = publisher(exampleEventIndex());
     const result = await publish({ module: 'sourceModule', eventId: 'unknown' }, {}, CONTEXT);

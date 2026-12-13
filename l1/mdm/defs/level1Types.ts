@@ -122,6 +122,6 @@ export interface MdmPlatformCatalogArtifact {
   services: readonly MdmPlatformService[];
   lookups: readonly { lookup: string; cost: string }[];
   invariants: readonly string[];
-  /** Platform events a module may receive with `inbound.from: 'organization'`. The runtime publishes the `MdmEntity.*` ones. */
+  /** Platform events a module may receive with `inbound.from: 'organization'`. No handler in alpha. */
   events?: readonly MdmPlatformEvent[];
 }

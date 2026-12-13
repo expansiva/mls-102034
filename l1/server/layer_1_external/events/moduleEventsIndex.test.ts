@@ -4,11 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { mdmPlatformCatalog } from '/_102034_/l4/ontology/platform.defs.js';
-import {
-  moduleEventsIndex,
-  organizationCatalogEvents,
-} from '/_102034_/l1/server/layer_1_external/events/moduleEventsIndex.js';
+import { moduleEventsIndex } from '/_102034_/l1/server/layer_1_external/events/moduleEventsIndex.js';
 import { moduleEventRefText } from '/_102034_/l1/server/layer_1_external/events/types.js';
 
 const root = mkdtempSync(path.join(tmpdir(), 'module-events-'));
@@ -52,7 +48,6 @@ before(() => {
       '900273': { root: '.', type: 'client' },
       '900274': { root: '.', type: 'client' },
       '900275': { root: '.', type: 'client' },
-      '900276': { root: '.', type: 'client' },
       '102033': { root: '.', type: 'master frontend' },
       '102034': { root: '.', type: 'master backend' },
     },
@@ -93,8 +88,8 @@ describe('moduleEventsIndex', () => {
     });
     const lines = await captureWarn(async () => {
       const index = await moduleEventsIndex('900272');
-      assert.equal(index.publishes.size, organizationCatalogEvents().length);
-      assert.equal(index.consumers.size, organizationCatalogEvents().length);
+      assert.equal(index.publishes.size, 0);
+      assert.equal(index.consumers.size, 0);
     });
     assert.equal(lines.some((line) => line.includes('nobody publishes') && line.includes('missingModule.closed')), true);
   });
@@ -148,34 +143,8 @@ describe('moduleEventsIndex', () => {
       const index = await moduleEventsIndex('900275');
       assert.equal(index.publishes.has(first), true);
       assert.equal(index.publishes.has(second), true);
-      assert.equal(index.publishes.size, 2 + organizationCatalogEvents().length);
+      assert.equal(index.publishes.size, 2);
     });
     assert.equal(lines.length, 0);
-  });
-
-  it('publishes the organization catalogue and keeps a subscriber of it', async () => {
-    writeIntegration('900276', 'compras', {
-      inbound: [
-        { id: 'created', kind: 'event', from: 'organization', event: 'mdmCreated', writes: ['Produto'], effect: 'create', description: '', entityRefs: [] },
-        { id: 'unknown', kind: 'event', from: 'organization', event: 'notInCatalog', writes: ['Produto'], effect: 'create', description: '', entityRefs: [] },
-      ],
-    });
-    const lines = await captureWarn(async () => {
-      const index = await moduleEventsIndex('900276');
-      const events = organizationCatalogEvents();
-      assert.equal(events.length, 3);
-      for (const event of events) {
-        const ref = moduleEventRefText({ module: 'organization', eventId: event.eventId });
-        assert.deepEqual(index.publishes.get(ref), { to: 'any' });
-      }
-      const created = events.find((event) => event.on === 'MdmEntity.create');
-      assert.ok(created);
-      assert.deepEqual(index.consumers.get(moduleEventRefText({ module: 'organization', eventId: created.eventId })), ['compras']);
-      for (const event of mdmPlatformCatalog.events) {
-        if (event.on.startsWith('MdmEntity.')) continue;
-        assert.equal(index.publishes.has(moduleEventRefText({ module: 'organization', eventId: event.eventId })), false);
-      }
-    });
-    assert.equal(lines.some((line) => line.includes('nobody publishes') && line.includes('organization.notInCatalog')), true);
   });
 });

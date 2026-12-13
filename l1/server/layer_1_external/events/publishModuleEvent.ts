@@ -6,17 +6,13 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { ConnectionResult } from '/_102034_/l2/shared/contracts/connections/types.js';
-import { MDM_ORGANIZATION_MODULE_ID } from '/_102034_/l1/mdm/module.js';
 import type { RequestContext } from '/_102034_/l1/server/layer_2_controllers/contracts.js';
 import type { IModuleDataRuntime } from '/_102034_/l1/server/layer_1_external/data/moduleDataRuntime.js';
 import {
   MODULE_EVENT_DELIVERY_TABLE,
   MODULE_EVENT_TABLE,
 } from '/_102034_/l1/server/layer_1_external/events/moduleEventQueue.js';
-import {
-  moduleEventsIndex,
-  organizationCatalogEvents,
-} from '/_102034_/l1/server/layer_1_external/events/moduleEventsIndex.js';
+import { moduleEventsIndex } from '/_102034_/l1/server/layer_1_external/events/moduleEventsIndex.js';
 import {
   moduleEventRefText,
   type ModuleEventActor,
@@ -24,7 +20,6 @@ import {
   type ModuleEventRef,
   type ModuleEventsIndex,
 } from '/_102034_/l1/server/layer_1_external/events/types.js';
-import { moduleEventTechnicalId } from '/_102034_/l1/workflow/connectionServe.js';
 
 /**
  * What the publisher reads from the request context, and only paths the real `RequestContext` has: the project is in
@@ -92,55 +87,22 @@ function payloadProblem(payload: unknown): string | null {
   return null;
 }
 
-export interface OrganizationEventPayload {
-  mdmId: string;
-  version: number;
-  status: string;
-  tags: readonly string[];
-}
-
-interface ModuleEventPublisherOptions {
-  /** Set only by `publishOrganizationEvent`. The module import keeps refusing `organization`. */
-  platformOrganization?: boolean;
-}
-
-export function createModuleEventPublisher(
-  deps: ModuleEventPublisherDeps,
-  options?: ModuleEventPublisherOptions,
-): ModuleEventPublisher {
+export function createModuleEventPublisher(deps: ModuleEventPublisherDeps): ModuleEventPublisher {
   const now = deps.now ?? ((): Date => new Date());
   const newId = deps.newId ?? randomUUID;
   const log = deps.log ?? ((line: string): void => console.info(line));
-  const platform = options?.platformOrganization === true;
 
   return async (ref, payload, context, opts) => {
     if (typeof ref?.module !== 'string' || ref.module === '' || typeof ref?.eventId !== 'string' || ref.eventId === '') {
       return fail('invalid', 'module and eventId are required');
     }
-    if (!platform && ref.module === MDM_ORGANIZATION_MODULE_ID) {
-      return fail('forbidden', 'the caller does not publish this event');
-    }
     const projectId = context?.sessionContext?.project?.projectId;
     if (typeof projectId !== 'string' || projectId === '') {
       return fail('invalid', 'projectId is required');
     }
-    if (platform) {
-      const allowed = organizationCatalogEvents().some((event) => event.eventId === ref.eventId);
-      if (ref.module !== MDM_ORGANIZATION_MODULE_ID || !allowed) {
-        return fail('forbidden', 'the caller does not publish this event');
-      }
-      if (context.sessionContext?.actorId === moduleEventTechnicalId(MDM_ORGANIZATION_MODULE_ID)) {
-        const mdmId = payload !== null && typeof payload === 'object' && 'mdmId' in payload && typeof payload.mdmId === 'string'
-          ? payload.mdmId
-          : '';
-        log(`[events] organization echo suppressed ref=${moduleEventRefText(ref)} mdmId=${mdmId}`);
-        return { ok: true, output: { eventId: 'suppressed' } };
-      }
-    } else {
-      const caller = context.moduleId;
-      if (typeof caller !== 'string' || caller === '' || caller !== ref.module) {
-        return fail('forbidden', 'the caller does not publish this event');
-      }
+    const caller = context.moduleId;
+    if (typeof caller !== 'string' || caller === '' || caller !== ref.module) {
+      return fail('forbidden', 'the caller does not publish this event');
     }
 
     const text = moduleEventRefText(ref);
@@ -152,9 +114,7 @@ export function createModuleEventPublisher(
       log(`[events] index unreadable ref=${text} cause=${name}`);
       return fail('unavailable', 'the event index cannot be read');
     }
-    // The three catalogue events are publishable on the platform branch by the catalogue itself.
-    // A project id that is not digits has no consumer index; that is consumers=0, not forbidden.
-    if (!platform && !index.publishes.has(text)) {
+    if (!index.publishes.has(text)) {
       return fail('forbidden', 'the caller does not publish this event');
     }
 
@@ -282,31 +242,3 @@ export function createPublishModuleEvent(
  * The index is the release index. The queue is the module data the use case is using.
  */
 export const publishModuleEvent: PublishModuleEvent = createPublishModuleEvent();
-
-export type PublishOrganizationEvent = (
-  eventId: string,
-  payload: OrganizationEventPayload,
-  ctx: ModuleEventPublishContext,
-) => Promise<ConnectionResult<PublishedModuleEvent>>;
-
-/**
- * The platform publishes an organization catalogue event on the MDM write's transaction
- * (`enqueue` joins `moduleData` when that runtime is already the transaction client).
- * A generated module cannot: `publishModuleEvent` refuses `module: 'organization'`.
- */
-export function createPublishOrganizationEvent(
-  index: (projectId: string) => Promise<ModuleEventsIndex> = moduleEventsIndex,
-): PublishOrganizationEvent {
-  return (eventId, payload, ctx) => {
-    const publish = createModuleEventPublisher({
-      index,
-      enqueue: (envelope, consumers) => {
-        const projectId = ctx.sessionContext?.project?.projectId ?? '';
-        return enqueueOnModuleData(ctx.data.moduleData, projectId, envelope, consumers);
-      },
-    }, { platformOrganization: true });
-    return publish({ module: MDM_ORGANIZATION_MODULE_ID, eventId }, payload, ctx);
-  };
-}
-
-export const publishOrganizationEvent: PublishOrganizationEvent = createPublishOrganizationEvent();

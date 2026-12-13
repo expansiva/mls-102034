@@ -4,10 +4,8 @@
  * A new release is a new process, so the maps are cached for the life of this one.
  */
 import { existsSync, readdirSync } from 'node:fs';
-import { MDM_ORGANIZATION_MODULE_ID } from '/_102034_/l1/mdm/module.js';
 import { distDefsReader } from '/_102034_/l1/workflow/assistantCatalogDefs.js';
 import { resolveProjectsPath } from '/_102034_/l1/server/layer_1_external/config/projectConfig.js';
-import { mdmPlatformCatalog } from '/_102034_/l4/ontology/platform.defs.js';
 import {
   moduleEventRefText,
   type ModuleEventsIndex,
@@ -51,30 +49,6 @@ function emptyIndex(): ModuleEventsIndex {
   return { publishes: new Map(), consumers: new Map() };
 }
 
-/** Catalogue rows whose `on` is an `MdmEntity` write. Ids stay in the catalogue, not in a second list. */
-export function organizationCatalogEvents(): readonly { eventId: string; on: string }[] {
-  return mdmPlatformCatalog.events.filter((event) => event.on.startsWith('MdmEntity.'));
-}
-
-export function organizationEventIdFor(on: string): string {
-  const found = organizationCatalogEvents().find((event) => event.on === on);
-  if (found === undefined) {
-    throw new Error(`organization catalogue has no event for ${on}`);
-  }
-  return found.eventId;
-}
-
-function addOrganizationPublishes(index: ModuleEventsIndex): void {
-  for (const event of organizationCatalogEvents()) {
-    const ref = moduleEventRefText({ module: MDM_ORGANIZATION_MODULE_ID, eventId: event.eventId });
-    if (index.publishes.has(ref)) {
-      warn(`event id refused: published twice (${ref})`);
-      index.publishes.delete(ref);
-    }
-    index.publishes.set(ref, { to: 'any' });
-  }
-}
-
 /** Problems are logged and left out of the maps. */
 export function moduleEventsIndex(projectId: string): Promise<ModuleEventsIndex> {
   const cached = cache.get(projectId);
@@ -84,25 +58,16 @@ export function moduleEventsIndex(projectId: string): Promise<ModuleEventsIndex>
   return built;
 }
 
-/** A test installs the index of one project. The release path does not call this. */
-export function rememberModuleEventsIndex(projectId: string, index: ModuleEventsIndex): void {
-  cache.set(projectId, Promise.resolve(index));
-}
-
 async function buildIndex(projectId: string): Promise<ModuleEventsIndex> {
   const index = emptyIndex();
   if (!/^\d+$/u.test(projectId)) {
     warn('events index refused: project id is not digits');
-    addOrganizationPublishes(index);
     return index;
   }
 
   const reader = distDefsReader(projectId);
   const l4 = resolveProjectsPath(`dist/local/_${projectId}_/l4`);
-  if (!existsSync(l4)) {
-    addOrganizationPublishes(index);
-    return index;
-  }
+  if (!existsSync(l4)) return index;
 
   let moduleIds: string[];
   try {
@@ -157,13 +122,11 @@ async function buildIndex(projectId: string): Promise<ModuleEventsIndex> {
       if (eventId === undefined) continue;
       const from = row.from;
       if (typeof from !== 'string' || from === '') continue;
-      // `organization` is the platform catalogue. Its publishes are the `MdmEntity.*` events, added after this scan.
-      // An inbound whose event is not one of those stays here and is reported below as nobody publishes.
+      // `organization` is the platform's own event catalogue, not a sibling module: nothing to match it against here.
+      if (from === 'organization') continue;
       inbound.push({ moduleId, from, eventId });
     }
   }
-
-  addOrganizationPublishes(index);
 
   for (const [ref, publish] of index.publishes) {
     const declared: string[] = [];
