@@ -4,7 +4,6 @@ import { resolveClientProjectId } from '/_102034_/l1/server/layer_1_external/cbe
 import { createServerMessagesClient } from '/_102034_/l1/server/layer_1_external/collabMessages/client.js';
 import { ensureEnvFileLoaded } from '/_102034_/l1/server/layer_1_external/config/env.js';
 import { readMessagesIntegration } from '/_102034_/l1/server/layer_1_external/config/messagesIntegration.js';
-import { connectionCacheKey, productionConnectionCache, type ConnectionCache } from '/_102034_/l1/server/layer_1_external/connections/connectionCache.js';
 import { callerModuleOf } from '/_102034_/l1/server/layer_1_external/connections/callerModule.js';
 import { readAppEnv } from '/_102034_/l1/server/layer_1_external/config/env.js';
 import { externalHookAddress, publicOriginOf } from '/_102034_/l1/server/layer_1_external/connections/external/externalHook.js';
@@ -126,8 +125,6 @@ export interface ConnectionCallerDeps {
   publicOrigin?: () => string;
   /** The module whose route is running (the stamp of `callerModuleId`). Default: `callerModuleOf` (`callerModule.ts`). */
   callerModuleOf?: () => string | undefined;
-  /** The cache of the reads of a system that declares `serve` (rt367). Absent: every read goes to the adapter, as before. */
-  cache?: ConnectionCache;
 }
 
 const CODES: Record<ConnectionErrorCode, true> = {
@@ -302,11 +299,9 @@ export function createConnectionCaller(deps: ConnectionCallerDeps): CallConnecti
 
   return async (connectionId, operationId, input, context, opts = {}) => {
     const started = now();
-    // ` cache=hit|miss|off|skip` once the read is one the cache could hold; no tag for the other calls.
-    let cacheTag = '';
     const done = (result: ConnectionResult, reason?: string): ConnectionResult => {
       const outcome = result.ok ? 'ok=true' : `ok=false code=${result.code}`;
-      log(`[connection] ${connectionId}.${operationId} ${outcome}${reason ? ` reason=${reason}` : ''}${cacheTag} ms=${now() - started}`);
+      log(`[connection] ${connectionId}.${operationId} ${outcome}${reason ? ` reason=${reason}` : ''} ms=${now() - started}`);
       return result;
     };
     const fail = (code: ConnectionErrorCode, message: string, reason?: string): ConnectionResult => done({ ok: false, code, message }, reason);
@@ -378,29 +373,6 @@ export function createConnectionCaller(deps: ConnectionCallerDeps): CallConnecti
         inputSecrets.push(value);
       }
       const forms = secretForms(inputSecrets);
-      // rt367: only a read (`call` + `query`) of a system that declares a `serve` operation, so there is a notice that can invalidate it.
-      const cache = deps.cache;
-      const cacheable = cache !== undefined && operation.kind === 'query' && declaration.operations.some((item) => item.direction === 'serve');
-      let cacheKey = '';
-      let cacheEpoch = -1;
-      if (cacheable) {
-        if (!cache.enabled) {
-          cacheTag = ' cache=off';
-        } else {
-          cacheKey = connectionCacheKey({ ref, operationId, organizationId, ...(context.customerId !== undefined ? { customerId: context.customerId } : {}), input });
-          const found = await cache.lookup(ref, cacheKey);
-          if (found.kind === 'hit') {
-            cacheTag = ' cache=hit';
-            return done(found.result);
-          }
-          if (found.kind === 'skip') {
-            cacheTag = ' cache=skip reason=epoch';
-          } else {
-            cacheTag = ' cache=miss';
-            cacheEpoch = found.epoch;
-          }
-        }
-      }
       const ctx: ExternalAdapterContext = {
         connection: sentContext,
         send: (id, request) => sender.sendExternal(ref, id, request, sentContext, { requestId: opts.requestId, ...(inputSecrets.length > 0 ? { inputSecrets } : {}) }),
@@ -430,21 +402,12 @@ export function createConnectionCaller(deps: ConnectionCallerDeps): CallConnecti
           const text = JSON.stringify(answered.output) ?? '';
           if (forms.some((form) => text.includes(form))) return fail('invalid', `${connectionId}.${operationId} output carries an input secret`, 'secret-in-output');
         }
-        if (cacheEpoch >= 0 && cache) cache.store(cacheKey, cacheEpoch, answered);
         return done(answered);
       } catch (error) {
         const name = error instanceof Error ? error.name : 'error';
         return fail('unavailable', `${connectionId}.${operationId} did not answer`, name);
       } finally {
         if (timer) clearTimeout(timer);
-        // A command may have written on the other side even when it failed or timed out: the reads of the system are stale either way.
-        if (cache?.enabled && operation.kind === 'command') {
-          try {
-            await cache.invalidate(ref);
-          } catch (error) {
-            log(`[connection] ${connectionId}.${operationId} cache epoch not bumped: ${error instanceof Error ? error.name : 'error'}`);
-          }
-        }
       }
     }
     const transport = deps.transports[connectionId];
@@ -564,7 +527,6 @@ export function createProductionConnectionCaller(options: ProductionConnectionCa
         return undefined;
       }
     },
-    cache: productionConnectionCache(),
     ...(options.log ? { log: options.log } : {}),
   });
 }

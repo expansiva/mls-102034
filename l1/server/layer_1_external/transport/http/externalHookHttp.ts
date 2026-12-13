@@ -21,7 +21,6 @@ import {
   type ExternalHookTarget,
 } from '/_102034_/l1/server/layer_1_external/connections/external/externalHook.js';
 import { readMessagesIntegration } from '/_102034_/l1/server/layer_1_external/config/messagesIntegration.js';
-import { productionConnectionCache } from '/_102034_/l1/server/layer_1_external/connections/connectionCache.js';
 import { productionSecretOf, releaseDeclarationOf } from '/_102034_/l1/server/layer_1_external/connections/external/productionExternalSender.js';
 import { sharedAssistantRunners } from '/_102034_/l1/workflow/assistantRuntime.js';
 
@@ -75,7 +74,6 @@ export function productionDeps(): ExternalHookDeps {
       await writeExternalCallPair(db, row);
     },
     deliver: (input, projectId) => sharedAssistantRunners(projectId).connection(input),
-    invalidate: (ref) => productionConnectionCache().invalidate(ref),
     now: () => new Date(),
     allow: allowExternalHookRate,
     log: (line) => console.warn(line),

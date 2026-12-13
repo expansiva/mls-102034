@@ -65,8 +65,6 @@ export interface ExternalHookDeps {
   record(row: ExternalCallRow): Promise<void>;
   /** `projectId` is the project whose declaration was just read (never the organization). */
   deliver(input: ConnectionServeInput, projectId: string): Promise<ConnectionResult>;
-  /** rt367: +1 on the epoch of the system, so the cached reads of it are not served again. Absent: no cache to tell. */
-  invalidate?(ref: ExternalRef): Promise<void>;
   now(): Date;
   allow(key: string, nowMs: number): boolean;
   log(line: string): void;
@@ -337,15 +335,6 @@ export async function handleExternalHook(request: ExternalHookRequest, deps: Ext
       deps.log(`[external] hook could not release the notice ${target.systemId}.${target.operationId}: ${error instanceof Error ? error.name : 'error'}`);
     }
   };
-
-  // Before the module hears of the change: a read made after this point cannot be served from before it.
-  if (deps.invalidate) {
-    try {
-      await deps.invalidate(ref);
-    } catch (error) {
-      deps.log(`[external] hook ${target.systemId}.${target.operationId} cache epoch not bumped: ${error instanceof Error ? error.name : 'error'}`);
-    }
-  }
 
   let delivered: ConnectionResult;
   let deadline: ReturnType<typeof setTimeout> | undefined;

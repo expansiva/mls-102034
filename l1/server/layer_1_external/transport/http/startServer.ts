@@ -1,5 +1,4 @@
 /// <mls fileReference="_102034_/l1/server/layer_1_external/transport/http/startServer.ts" enhancement="_blank" />
-import { connectionCacheBootLine } from '/_102034_/l1/server/layer_1_external/connections/connectionCache.js';
 import Fastify from 'fastify';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -648,7 +647,6 @@ export function buildHttpServer() {
   // changes behaviour, and `COLLAB_GIT_HTTP_ENABLED=false` removes it entirely.
   registerGitRoutes(app, verifyAccessToken);
   registerExternalHookRoutes(app);
-  console.info(connectionCacheBootLine());
   app.get('/__qa/new-release', async (request, reply) => {
     const mode = readProjectMode(readAppEnv().projectId);
     if (!canServeNewReleaseQa({
