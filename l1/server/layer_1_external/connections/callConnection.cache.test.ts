@@ -16,7 +16,6 @@ import {
   type ConnectionCache,
   type EpochStore,
 } from '/_102034_/l1/server/layer_1_external/connections/connectionCache.js';
-import { clearExternalSetting, setExternalSetting, type ExternalSystemsDeps } from '/_102034_/l1/monitor/layer_3_usecases/externalSystems.js';
 import { handleExternalHook, type ExternalHookDeps } from '/_102034_/l1/server/layer_1_external/connections/external/externalHook.js';
 import type { ExternalRef } from '/_102034_/l1/server/layer_1_external/connections/external/sendExternal.js';
 
@@ -314,49 +313,5 @@ describe('rt367 s2: the epoch of the system', () => {
     clock += 2 * 60_000;
     await h.run('cacheSystem', 'read', { path: 'a' });
     assert.equal(h.sent.length, 2);
-  });
-});
-
-describe('rt367 c1: a change of the configuration of the system invalidates its reads', () => {
-  const depsOf = (h: Harness, writes: { set: boolean; clear: boolean }): ExternalSystemsDeps => ({
-    settings: {
-      set: async () => (writes.set ? { ok: true as const } : { ok: false as const, code: 'refused' as const }),
-      clear: async () => (writes.clear ? { ok: true as const } : { ok: false as const, code: 'refused' as const }),
-    },
-    invalidateReads: (target: ExternalRef) => h.cache.invalidate(target),
-  } as unknown as ExternalSystemsDeps);
-
-  it('full cache, then a setting is written: the next read is a miss and goes to the system', async () => {
-    const h = harness();
-    await h.run('cacheSystem', 'read', { path: 'a' });
-    await h.run('cacheSystem', 'read', { path: 'a' });
-    assert.equal(h.sent.length, 1);
-    assert.deepEqual(await setExternalSetting(depsOf(h, { set: true, clear: true }), ref, 'repo', 'other/repo', 'admin'), { ok: true });
-    await h.run('cacheSystem', 'read', { path: 'a' });
-    assert.equal(h.sent.length, 2);
-    assert.match(h.lines[h.lines.length - 1], /cache=miss/u);
-  });
-
-  it('clearing a setting (a secret too) does the same', async () => {
-    const h = harness();
-    await h.run('cacheSystem', 'read', { path: 'a' });
-    assert.deepEqual(await clearExternalSetting(depsOf(h, { set: true, clear: true }), ref, 'token', 'admin'), { ok: true });
-    await h.run('cacheSystem', 'read', { path: 'a' });
-    assert.equal(h.sent.length, 2);
-  });
-
-  it('a write that was refused changes nothing: the cache stays', async () => {
-    const h = harness();
-    await h.run('cacheSystem', 'read', { path: 'a' });
-    assert.equal((await setExternalSetting(depsOf(h, { set: false, clear: false }), ref, 'repo', 'x', 'admin')).ok, false);
-    assert.equal((await clearExternalSetting(depsOf(h, { set: false, clear: false }), ref, 'repo', 'admin')).ok, false);
-    await h.run('cacheSystem', 'read', { path: 'a' });
-    assert.equal(h.sent.length, 1);
-  });
-
-  it('an epoch that cannot be bumped does not hide the write that was made', async () => {
-    const h = harness();
-    const deps = { ...depsOf(h, { set: true, clear: true }), invalidateReads: async () => { throw new Error('pg down'); } } as unknown as ExternalSystemsDeps;
-    assert.deepEqual(await setExternalSetting(deps, ref, 'repo', 'x', 'admin'), { ok: true });
   });
 });

@@ -1,5 +1,4 @@
 /// <mls fileReference="_102034_/l1/monitor/layer_2_controllers/externalSystemsHandlers.ts" enhancement="_blank" />
-import { productionConnectionCache } from '/_102034_/l1/server/layer_1_external/connections/connectionCache.js';
 import { getLocalTestConfig } from '/_102034_/l1/server/layer_1_external/config/localTestConfig.js';
 import { readAppEnv } from '/_102034_/l1/server/layer_1_external/config/env.js';
 import { publicOriginOf } from '/_102034_/l1/server/layer_1_external/connections/external/externalHook.js';
@@ -62,7 +61,6 @@ function monitorDeps(): ExternalSystemsDeps {
     },
     writeFailureCount: externalCallWriteFailureCount,
     publicOrigin: () => publicOriginOf(env.projectDomain),
-    invalidateReads: (ref) => productionConnectionCache().invalidate(ref),
     benchWritesGenerated: () => getLocalTestConfig(process.env).enabled,
   };
 }
