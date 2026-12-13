@@ -216,6 +216,7 @@ async function childMain(): Promise<void> {
     tableName: beta.tableName,
     logicalTableName: beta.logicalTableName,
     projectMode: mode,
+    serverMode: readProjectMode(env.projectId),
   });
   const testMode = mode === 'development' || mode === 'presentation';
   const codes = first.map((row) => row.code);

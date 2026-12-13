@@ -29,6 +29,7 @@ export interface SeedModeInput {
   tableName: string;
   logicalTableName: string;
   projectMode: ProjectMode;
+  serverMode: ProjectMode;
 }
 
 const PURPOSE_VALUES: readonly SeedPurpose[] = ['initial', 'test'];
@@ -47,54 +48,19 @@ export function readSeedPurpose(value: unknown, origin: Pick<SeedExportOrigin, '
   });
 }
 
-/** Unprefixed physical name ⇒ platform table. */
+/** Unprefixed physical name ⇒ platform table. Platform seeds follow serverMode. */
 export function isPlatformSeedTable(table: Pick<SeedPolicyTable, 'tableName' | 'logicalTableName'>): boolean {
   return table.tableName === table.logicalTableName;
 }
 
-/** Test eligibility uses the mode of the project that declared the rows. */
 export function seedModeFor(input: SeedModeInput): { platform: boolean; mode: ProjectMode } {
-  return { platform: isPlatformSeedTable(input), mode: input.projectMode };
+  const platform = isPlatformSeedTable(input);
+  return { platform, mode: platform ? input.serverMode : input.projectMode };
 }
 
-/** Initial is always eligible. Test follows the declaring project's mode. */
+/** Initial is always eligible. Test follows the same mode rule as today. */
 export function isTestSeedEligible(input: SeedModeInput): boolean {
   return isTestMode(seedModeFor(input).mode);
-}
-
-export interface SeedDecision {
-  apply: boolean;
-  mode: ProjectMode;
-  reason: string;
-}
-
-/** Why a test seed is written or skipped. Platform and client both cite the declaring project. */
-export function seedDecisionFor(input: {
-  tableName: string;
-  logicalTableName: string;
-  projectMode: ProjectMode;
-  projectId: string;
-  moduleId: string;
-}): SeedDecision {
-  const platform = isPlatformSeedTable(input);
-  const from = `${input.projectId}/${input.moduleId}`;
-  const mode = input.projectMode;
-  if (isTestMode(mode)) {
-    return {
-      apply: true,
-      mode,
-      reason: platform
-        ? `seed for platform table "${input.tableName}" from ${from}: project appEnv='${mode}'`
-        : `seeding "${input.tableName}" from ${from}: project appEnv='${mode}'`,
-    };
-  }
-  return {
-    apply: false,
-    mode,
-    reason: platform
-      ? `skipped seed for platform table "${input.tableName}" from ${from}: project appEnv='${mode}' is not a test mode`
-      : `skipped seed for "${input.tableName}" from ${from}: project appEnv='${mode}' is not a test mode`,
-  };
 }
 
 function indexColumnName(column: TableIndexColumnDefinition): string {

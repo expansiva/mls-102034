@@ -44,8 +44,8 @@ import {
   type MigrationStep,
   type NextTable,
 } from '/_102034_/l1/server/layer_1_external/persistence/schemaMigrationPlan.js';
-import { applySeedRows, platformTestGroups } from '/_102034_/l1/server/layer_1_external/persistence/seedApplier.js';
-import { seedDecisionFor, selectEligibleSeedRows } from '/_102034_/l1/server/layer_1_external/persistence/seedPolicy.js';
+import { applySeedRows } from '/_102034_/l1/server/layer_1_external/persistence/seedApplier.js';
+import { selectEligibleSeedRows } from '/_102034_/l1/server/layer_1_external/persistence/seedPolicy.js';
 
 const SCHEMA_MODULE_STATE_TABLE = '_schema_module_state';
 const SCHEMA_MIGRATIONS_TABLE = '_schema_migrations';
@@ -388,16 +388,33 @@ export function isPlatformOwnedTable(
 }
 
 /**
- * A test seed follows the mode of the project that declared it, including on a platform table.
+ * Seeds follow the owning project's mode. Platform tables follow the server's hosted project
+ * (`env.projectId`), not APP_ENV — that is a different vocabulary.
  */
 export function shouldApplySeedRows(input: {
   tableName: string;
   logicalTableName: string;
   projectMode: ProjectMode;
-  projectId: string;
-  moduleId: string;
+  serverMode: ProjectMode;
 }): { apply: boolean; mode: ProjectMode; reason: string } {
-  return seedDecisionFor(input);
+  const platform = isPlatformOwnedTable(input);
+  const mode = platform ? input.serverMode : input.projectMode;
+  if (isTestMode(mode)) {
+    return {
+      apply: true,
+      mode,
+      reason: platform
+        ? `seeding platform table "${input.tableName}" (server appEnv='${mode}')`
+        : `seeding "${input.tableName}" (project appEnv='${mode}')`,
+    };
+  }
+  return {
+    apply: false,
+    mode,
+    reason: platform
+      ? `skipped seed for platform table "${input.tableName}": server appEnv='${mode}' is not a test mode`
+      : `skipped seed for "${input.tableName}": project appEnv='${mode}' is not a test mode`,
+  };
 }
 
 async function readLastAppliedSnapshotId(pool: Pool): Promise<string | null> {
@@ -993,34 +1010,17 @@ export function rebuiltSummary(
   definitions: ResolvedTableDefinition[],
   rebuildModules: string[],
 ): SchemaBootstrapReport['rebuilt'] {
+  const serverMode = readProjectMode(env.projectId);
   return [...rebuildModules].sort((left, right) => left.localeCompare(right)).map((moduleId) => {
     const tables = definitions.filter((definition) => definition.moduleId === moduleId && usesPostgres(definition));
-    // Eligible rows (initial always, test only in the declaring project's mode). Not a write count.
+    // Eligible rows for this rebuild (initial always, test only in a test mode). Not a write count.
     let seedRows = 0;
     for (const definition of tables) {
-      if (definition.tableName === definition.logicalTableName) {
-        seedRows += definition.initialSeedRows?.length ?? 0;
-        for (const group of platformTestGroups(definition)) {
-          const mode = readProjectMode(group.projectId);
-          if (!isTestMode(mode)) {
-            continue;
-          }
-          const selected = selectEligibleSeedRows(
-            { ...definition, seedRows: [...group.rows] },
-            {
-              tableName: definition.tableName,
-              logicalTableName: definition.logicalTableName,
-              projectMode: mode,
-            },
-          );
-          seedRows += selected.length - (definition.initialSeedRows?.length ?? 0);
-        }
-        continue;
-      }
       seedRows += selectEligibleSeedRows(definition, {
         tableName: definition.tableName,
         logicalTableName: definition.logicalTableName,
         projectMode: readProjectMode(definition.projectId),
+        serverMode,
       }).length;
     }
     return {
@@ -1305,8 +1305,8 @@ export async function bootstrapSchema(
 
   const seedCounts = await applySeedRows(pool, definitions, {
     projectMode: readProjectMode,
+    serverMode: readProjectMode(env.projectId),
     rebuiltTableNames: new Set(createdTables.map((definition) => definition.tableName)),
-    rebuildModuleIds: new Set(plan.rebuild),
   });
   console.info(
     `[bootstrapSchema] seed applied (plan ${plan.mode}): initial inserted ${seedCounts.initialInserted}, conflicts ${seedCounts.initialConflicts}, test inserted ${seedCounts.testInserted}`,

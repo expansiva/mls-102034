@@ -46,19 +46,20 @@ test('readSeedPurpose defaults an absent mark to test and rejects an unknown mar
   );
 });
 
-test('client and platform seeds follow the declaring project mode in all four modes', () => {
+test('client seeds follow projectMode and platform seeds follow serverMode in all four modes', () => {
   for (const projectMode of MODES) {
-    const clientTable = { tableName: 'mls900111_geo_country', logicalTableName: 'country' };
-    const platformTable = { tableName: 'mdm_person', logicalTableName: 'mdm_person' };
-    assert.equal(isPlatformSeedTable(clientTable), false);
-    assert.equal(isPlatformSeedTable(platformTable), true);
-    const client = seedModeFor({ ...clientTable, projectMode });
-    const platform = seedModeFor({ ...platformTable, projectMode });
-    assert.equal(client.mode, projectMode);
-    assert.equal(platform.mode, projectMode);
-    const testMode = projectMode === 'development' || projectMode === 'presentation';
-    assert.equal(isTestSeedEligible({ ...clientTable, projectMode }), testMode);
-    assert.equal(isTestSeedEligible({ ...platformTable, projectMode }), testMode);
+    for (const serverMode of MODES) {
+      const clientTable = { tableName: 'mls900111_geo_country', logicalTableName: 'country' };
+      const platformTable = { tableName: 'mdm_person', logicalTableName: 'mdm_person' };
+      assert.equal(isPlatformSeedTable(clientTable), false);
+      assert.equal(isPlatformSeedTable(platformTable), true);
+      const client = seedModeFor({ ...clientTable, projectMode, serverMode });
+      const platform = seedModeFor({ ...platformTable, projectMode, serverMode });
+      assert.equal(client.mode, projectMode);
+      assert.equal(platform.mode, serverMode);
+      assert.equal(isTestSeedEligible({ ...clientTable, projectMode, serverMode }), projectMode === 'development' || projectMode === 'presentation');
+      assert.equal(isTestSeedEligible({ ...platformTable, projectMode, serverMode }), serverMode === 'development' || serverMode === 'presentation');
+    }
   }
 });
 
@@ -81,6 +82,7 @@ test('selectEligibleSeedRows keeps initial in every mode and test only in test m
       tableName: table.tableName,
       logicalTableName: table.logicalTableName,
       projectMode,
+      serverMode: 'production',
     });
     assert.deepEqual(selected[0], initial[0]);
     if (projectMode === 'development' || projectMode === 'presentation') {
@@ -102,7 +104,8 @@ test('selectEligibleSeedRows keeps initial in every mode and test only in test m
   const platformRows = selectEligibleSeedRows(platform, {
     tableName: platform.tableName,
     logicalTableName: platform.logicalTableName,
-    projectMode: 'presentation',
+    projectMode: 'production',
+    serverMode: 'presentation',
   });
   assert.deepEqual(platformRows, [
     { orgId: 'p1', name: 'Initial' },
@@ -111,7 +114,8 @@ test('selectEligibleSeedRows keeps initial in every mode and test only in test m
   const platformProduction = selectEligibleSeedRows(platform, {
     tableName: platform.tableName,
     logicalTableName: platform.logicalTableName,
-    projectMode: 'production',
+    projectMode: 'presentation',
+    serverMode: 'homologation',
   });
   assert.deepEqual(platformProduction, [{ orgId: 'p1', name: 'Initial' }]);
 
@@ -123,6 +127,7 @@ test('selectEligibleSeedRows keeps initial in every mode and test only in test m
     tableName: table.tableName,
     logicalTableName: table.logicalTableName,
     projectMode: 'development',
+    serverMode: 'development',
   });
   edited.push({ orgId: 'new', code: 'ZZ', email: 'z@geo.test' });
   assert.deepEqual(table.initialSeedRows, initial);

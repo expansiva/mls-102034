@@ -523,6 +523,7 @@ export function copyEligibleSeedRows(
     tableName: definition.tableName,
     logicalTableName: definition.logicalTableName,
     projectMode: readProjectMode(definition.projectId),
+    serverMode: readProjectMode(env.projectId),
   }).map((row) => ({ ...row }));
 }
 
@@ -532,6 +533,7 @@ export function copySandboxSeedRows(definition: ResolvedTableDefinition): Record
     tableName: definition.tableName,
     logicalTableName: definition.logicalTableName,
     projectMode: 'development',
+    serverMode: 'development',
   }).map((row) => ({ ...row }));
 }
 

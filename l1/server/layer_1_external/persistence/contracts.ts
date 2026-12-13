@@ -107,13 +107,6 @@ export interface SeedExportOrigin {
   seedFor: string;
 }
 
-/** Test rows a platform table received from one declaring project and module. */
-export interface TestSeedGroup {
-  projectId: string;
-  moduleId: string;
-  rows: Array<Record<string, unknown>>;
-}
-
 export interface ResolvedTableDefinition extends TableDefinition {
   projectId: string;
   repositoryName: string;
@@ -127,8 +120,6 @@ export interface ResolvedTableDefinition extends TableDefinition {
   initialSeedRows?: Array<Record<string, unknown>>;
   /** Export groups attached to this table, initial and test, with the module that exported each one. */
   seedOrigins?: SeedExportOrigin[];
-  /** Platform test seeds, grouped by the project and module that declared them. */
-  testSeedGroups?: TestSeedGroup[];
 }
 
 /** Column fields the Postgres rebuild materializes. Seed rows are not part of the snapshot. */

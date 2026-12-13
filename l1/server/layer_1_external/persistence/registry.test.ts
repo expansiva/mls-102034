@@ -203,7 +203,6 @@ interface ProbeDefinition {
   seedRows?: Record<string, unknown>[];
   initialSeedRows?: Record<string, unknown>[];
   seedOrigins?: Array<{ purpose: string; moduleId: string; projectId: string; seedFor: string; source: string }>;
-  testSeedGroups?: Array<{ projectId: string; moduleId: string; rows: Record<string, unknown>[] }>;
 }
 
 interface ProbeResult {
@@ -499,7 +498,6 @@ try {
       seedRows: definition.seedRows ?? null,
       initialSeedRows: definition.initialSeedRows ?? null,
       seedOrigins: definition.seedOrigins ?? null,
-      testSeedGroups: definition.testSeedGroups ?? null,
     })),
   }));
 } catch (error) {
@@ -586,12 +584,6 @@ test('persistence registry keeps initial and test apart across modules, entrypoi
     );
     assert.equal(geo.seedOrigins?.every((origin) => origin.moduleId === 'geo' && origin.projectId === '900111'), true);
     assert.equal(mdm.seedOrigins?.some((origin) => origin.purpose === 'test' && origin.moduleId === 'geo' && origin.seedFor === 'mdm_person'), true);
-    assert.deepEqual(mdm.testSeedGroups, [{
-      projectId: '900111',
-      moduleId: 'geo',
-      rows: [{ id: 'from-client', name: 'Client legacy' }],
-    }]);
-    assert.equal(geo.testSeedGroups ?? null, null);
     assert.equal(atlas.seedOrigins?.some((origin) => origin.purpose === 'test' && !origin.source.includes('purpose')), true);
 
     writeBrokenWorkspace(brokenPurpose, 'purpose');

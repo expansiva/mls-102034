@@ -939,7 +939,7 @@ export function selectMonitorSeedRows(table: SeedPolicyTable, input: SeedModeInp
  *
  * The rows come from the backend's `seeds.ts` (TableSeedRows merged into the definitions by the
  * persistence registry) and are read HERE, on the runtime side. Eligibility is the same selection the
- * migration uses: initial in every mode, test only in the declaring project's mode.
+ * migration uses: initial in every mode, test only in a test mode (platform tables follow serverMode).
  * An anchor names that declared seed. It is not proof the row was persisted or left unedited.
  * The generated page tests only ever carry seed markers (`<seedRef>`, `<seedValue>`, `<seedSpare>`),
  * so the frontend never sees a row value — same boundary as resolveSeededActorMdmId above.
@@ -964,6 +964,7 @@ async function fillPoolFromSeedRows(
   try {
     const namedIds = await loadNamedSeedIds();
     const env = readAppEnv();
+    const serverMode = readProjectMode(env.projectId);
     const definitions = await loadResolvedTableDefinitions(env);
     for (const definition of definitions) {
       if (definition.primaryKey?.length !== 1) continue;
@@ -973,6 +974,7 @@ async function fillPoolFromSeedRows(
         tableName: definition.tableName,
         logicalTableName: definition.logicalTableName,
         projectMode: readProjectMode(definition.projectId),
+        serverMode,
       });
       const seedRowIds = seedRows.map(row => row?.[column]);
       const entity = ontologyEntityName(definition, declaredOwnIds.get(definition.moduleId));

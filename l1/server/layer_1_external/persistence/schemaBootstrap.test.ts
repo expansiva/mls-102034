@@ -146,56 +146,48 @@ test('platform tables are the unprefixed ones; client tables carry the project n
   assert.equal(isPlatformOwnedTable({ tableName: 'mls900001_task', logicalTableName: 'task' }), false);
 });
 
-test('seeds follow the declaring project mode, including a platform table', () => {
+test('seeds follow the owning project mode; platform tables follow the server mode', () => {
   const projectPresentation = shouldApplySeedRows({
     tableName: 'mls900001_task',
     logicalTableName: 'task',
     projectMode: 'presentation',
-    projectId: '102047',
-    moduleId: 'ordenServicio',
+    serverMode: 'production',
   });
   assert.equal(projectPresentation.apply, true);
-  assert.match(projectPresentation.reason, /102047\/ordenServicio: project appEnv='presentation'/u);
+  assert.match(projectPresentation.reason, /project appEnv='presentation'/u);
 
   const projectProduction = shouldApplySeedRows({
     tableName: 'mls900001_task',
     logicalTableName: 'task',
     projectMode: 'production',
-    projectId: '102047',
-    moduleId: 'ordenServicio',
+    serverMode: 'presentation',
   });
   assert.equal(projectProduction.apply, false);
   assert.match(projectProduction.reason, /project appEnv='production' is not a test mode/u);
 
-  const platformPresentation = shouldApplySeedRows({
+  const platformFromServer = shouldApplySeedRows({
     tableName: 'mdm_documents',
     logicalTableName: 'mdm_documents',
-    projectMode: 'presentation',
-    projectId: '102047',
-    moduleId: 'ordenServicio',
+    projectMode: 'production',
+    serverMode: 'presentation',
   });
-  assert.equal(platformPresentation.apply, true);
-  assert.equal(
-    platformPresentation.reason,
-    `seed for platform table "mdm_documents" from 102047/ordenServicio: project appEnv='presentation'`,
-  );
+  assert.equal(platformFromServer.apply, true);
+  assert.match(platformFromServer.reason, /server appEnv='presentation'/u);
 
   const platformProduction = shouldApplySeedRows({
     tableName: 'mdm_documents',
     logicalTableName: 'mdm_documents',
-    projectMode: 'production',
-    projectId: '102047',
-    moduleId: 'ordenServicio',
+    projectMode: 'presentation',
+    serverMode: 'production',
   });
   assert.equal(platformProduction.apply, false);
-  assert.match(platformProduction.reason, /from 102047\/ordenServicio: project appEnv='production' is not a test mode/u);
+  assert.match(platformProduction.reason, /server appEnv='production' is not a test mode/u);
 
   const homologation = shouldApplySeedRows({
     tableName: 'mls900001_task',
     logicalTableName: 'task',
     projectMode: 'homologation',
-    projectId: '102047',
-    moduleId: 'ordenServicio',
+    serverMode: 'homologation',
   });
   assert.equal(homologation.apply, false);
 
@@ -203,8 +195,7 @@ test('seeds follow the declaring project mode, including a platform table', () =
     tableName: 'mls900001_task',
     logicalTableName: 'task',
     projectMode: 'development',
-    projectId: '102047',
-    moduleId: 'ordenServicio',
+    serverMode: 'production',
   });
   assert.equal(development.apply, true);
 });
@@ -439,9 +430,9 @@ test('rebuiltSummary counts initial in every mode and test only in a test mode',
       { moduleId: 'mdm', tables: 1, seedRows: 2 },
       { moduleId: 'onboarding', tables: 1, seedRows: 3 },
     ]);
-    // Platform follows the project that owns the rows, not the hosted server.
+    // Platform follows the server mode: presentation project, production server.
     assert.deepEqual(count('910120', '910122'), [
-      { moduleId: 'mdm', tables: 1, seedRows: 2 },
+      { moduleId: 'mdm', tables: 1, seedRows: 1 },
       { moduleId: 'onboarding', tables: 1, seedRows: 3 },
     ]);
   } finally {
