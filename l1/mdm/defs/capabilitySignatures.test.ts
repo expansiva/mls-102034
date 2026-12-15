@@ -283,6 +283,18 @@ test('locate.byTag.tag is bound by role', () => {
   assert.equal(paramOf('locate.byTag', 'tag').boundBy, 'role');
 });
 
+test('tdm update takes the version that was read, and version-never-bumped is gone', () => {
+  assert.deepEqual(tdm.signatures.update, {
+    params: [
+      { name: 'id', type: 'string' },
+      { name: 'expectedVersion', type: 'number' },
+      { name: 'patch', type: 'Partial<Row>' },
+    ],
+    returns: 'Row',
+  });
+  assert.equal('version-never-bumped' in tdm.knownDivergences, false);
+});
+
 test('the three catalogs hold 12, 9 and 33 signatures and 51 distinct ids', () => {
   assert.equal(Object.keys(tdm.signatures).length, 12);
   assert.equal(Object.keys(ddm.signatures).length, 9);

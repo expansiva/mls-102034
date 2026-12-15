@@ -33,7 +33,7 @@ export const tdm = {
   "record": {
     "fields": {
       "id": { "type": "uuid", "required": true, "filledBy": "system", "indexed": true, "description": "The row id, written by the engine. Every foreign key that points at this table points at it." },
-      "version": { "type": "integer", "required": true, "filledBy": "system", "description": "Optimistic concurrency counter of the row. Declared on every table; see knownDivergences for what the engine does with it today." },
+      "version": { "type": "integer", "required": true, "filledBy": "system", "description": "Optimistic concurrency counter of the row. Declared on every table. The row is born at 1; a write filters by the version that was read and increments it, and a stale version is refused." },
       "<column>": { "type": "string", "indexed": true, "description": "One key per column the module declares. A field is a column ONLY when something filters, sorts, deduplicates or searches by it: the foreign keys, the lifecycle status, the dates and the values a list really orders by. A column with no index does not belong here." },
       "details": { "type": "object", "required": true, "description": "The JSONB document with everything else: free text, amounts that are only displayed, nested objects and the collections embedded by composition. Nothing filters by what is inside it." }
     }
@@ -56,8 +56,8 @@ export const tdm = {
     "locate.byText": { "source": "table", "sentence": "Finds rows whose column contains the typed text, anywhere in the string · findMany({ ilike }), one case-insensitive substring per column, ILIKE in Postgres · a search box over a list · no index serves a leading wildcard, so it reads the table", "platform": "partial", "evidence": "moduleDataRuntime.ts:21-22" },
     "count": { "source": "table", "sentence": "Counts the rows a filter matches, ignoring the page · count(), the same WHERE as findMany · a total on a list header or a badge", "platform": "ready", "evidence": "moduleDataRuntime.ts:79-80" },
     "listByForeignKey": { "source": "table", "sentence": "Lists the rows that point at one record, or at many records at once · findMany({ where: { <fk> } }), and findManyByValues({ field, values }) to fill a whole list without one query per line · a record screen showing its movements", "platform": "ready", "evidence": "moduleDataRuntime.ts:78, :81-85" },
-    "create": { "source": "table", "sentence": "Writes a new row · insert({ record }); upsert when the same key may arrive twice · whoever performs the operation", "platform": "ready", "evidence": "moduleDataRuntime.ts:86-87" },
-    "update": { "source": "table", "sentence": "Changes part of a row · update({ where, patch }), the patch written as it comes · whoever maintains the movement", "platform": "ready", "evidence": "moduleDataRuntime.ts:88" },
+    "create": { "source": "table", "sentence": "Writes a new row, born with version: 1 · insert({ record }); upsert when the same key may arrive twice · whoever performs the operation", "platform": "ready", "evidence": "moduleDataRuntime.ts:320, :426; upsert adds 1 at :330 and :440" },
+    "update": { "source": "table", "sentence": "Changes part of a row · the write filters by the version that was read and increments the version; a stale version returns 409 · whoever maintains the movement", "platform": "ready", "evidence": "moduleDataRuntime.ts:346, :356, :463, :478" },
     "delete": { "source": "table", "sentence": "Removes the row physically · delete({ where }) · an administrator · nothing blocks it: unlike the master record, a module table has no relationship check before a delete", "platform": "ready", "evidence": "moduleDataRuntime.ts:89; compare mdm.capabilities.delete (MDM_DELETE_BLOCKED_BY_RELATIONSHIPS)" },
     "transition": { "source": "table", "sentence": "Moves the row from one lifecycle state to the next · an update of the indexed status column; the engine has no transition primitive, so the rule that guards it lives in the module · whoever the transition names", "platform": "partial", "evidence": "moduleDataRuntime.ts:88; no transition or state machine anywhere in l1/server/layer_1_external/data" },
     "uniqueKey": { "source": "table", "sentence": "Refuses a second row with the same key · a UNIQUE index of the module TableDefinition, partial (`where`) when the rule only applies to part of the rows · the engine, on write", "platform": "ready", "evidence": "l1/server/layer_1_external/persistence/contracts.ts:35-42; schemaBootstrap.ts:153" },
@@ -78,7 +78,7 @@ export const tdm = {
     "count": { "params": [{ "name": "where", "type": "Where" }], "returns": "number" },
     "listByForeignKey": { "params": [{ "name": "field", "type": "ForeignKey" }, { "name": "value", "type": "string" }], "returns": "Row[]" },
     "create": { "params": [{ "name": "record", "type": "Row" }], "returns": "Row" },
-    "update": { "params": [{ "name": "id", "type": "string" }, { "name": "patch", "type": "Partial<Row>" }], "returns": "Row" },
+    "update": { "params": [{ "name": "id", "type": "string" }, { "name": "expectedVersion", "type": "number" }, { "name": "patch", "type": "Partial<Row>" }], "returns": "Row" },
     "delete": { "params": [{ "name": "id", "type": "string" }], "returns": "void" },
     "transition": { "params": [{ "name": "id", "type": "string" }, { "name": "status", "type": "Status" }], "returns": "Row" },
     "uniqueKey": { "params": [{ "name": "columns", "type": "readonly string[]" }], "returns": "void" },
@@ -95,7 +95,6 @@ export const tdm = {
   },
 
   "knownDivergences": {
-    "version-never-bumped": "version is declared on every row and NO write path increments it: update writes the patch as it comes (moduleDataRuntime.ts:88). Optimistic concurrency on a module table is the target, not today's behaviour.",
     "no-audit-for-module-tables": "mdm_audit_log is written only by the MDM record service; a write through the module data runtime leaves no trace.",
     "no-status-history-for-module-tables": "mdm_status_history is written only by the MDM record service, so a lifecycle of a module table has no history unless the module writes one of its own.",
     "ilike-is-a-scan": "locate.byText uses ILIKE with a leading wildcard, which no B-tree index serves; there is no trigram index on a module table.",
