@@ -140,6 +140,8 @@ export interface MdmOntology {
   relationships: readonly MdmDefRelationship[];
   /** id → one sentence: what it does · how · who uses it · platform: ready|partial|missing. */
   capabilities: Readonly<Record<string, string>>;
+  /** id → the port: parameters and return. The capability sentence stays the engine call. */
+  signatures: Readonly<Record<string, CapabilitySignature>>;
   /** id → one sentence: what is always true · who enforces it · platform. */
   rules: Readonly<Record<string, string>>;
   statuses: readonly string[];

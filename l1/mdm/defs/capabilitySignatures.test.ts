@@ -1,23 +1,26 @@
 /// <mls fileReference="_102034_/l1/mdm/defs/capabilitySignatures.test.ts" enhancement="_blank" />
 /**
  * Proof that `tdm` and `ddm` signatures cover exactly the table capabilities plus `read.mdmRecord`,
- * and that every word in a type is a marker, a quoted literal, an object key, or a small allowed set.
+ * that `mdm` signatures cover exactly `mdm.capabilities`, and that every word in a type is a marker,
+ * a quoted literal, an object key, or a small allowed set.
  * The page envelope of `locate.byColumn` is checked against the engine file, not against a second copy.
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import type { DataFamilyOntology } from '/_102034_/l1/mdm/defs/ontologyTypes.js';
+import type { DataFamilyOntology, PortParam } from '/_102034_/l1/mdm/defs/ontologyTypes.js';
 import { SIGNATURE_MARKERS } from '/_102034_/l1/mdm/defs/ontologyTypes.js';
 import { ddm } from '/_102034_/l4/ontology/ddm.defs.js';
+import { mdm } from '/_102034_/l4/ontology/mdm.defs.js';
 import { tdm } from '/_102034_/l4/ontology/tdm.defs.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ENGINE = path.join(HERE, '../../../l1/server/layer_1_external/data/moduleDataRuntime.ts');
+const CONTRACTS = path.join(HERE, '../layer_3_usecases');
 
 /** Spans the catalog cites for the page of `locate.byColumn`. */
 const PAGE_SPANS: ReadonlyArray<readonly [number, number]> = [[33, 35], [48, 52]];
@@ -82,6 +85,48 @@ function braceFields(source: string): string[] {
     }
   }
   return names;
+}
+
+function typeBody(source: string, name: string): string {
+  const match = source.match(new RegExp(`export type ${name} = ([^;]+);`));
+  assert.ok(match, name);
+  return match[1];
+}
+
+/** Literals of a union, following one alias (`MdmUserStatus | 'all'`). */
+function literals(source: string, name: string): string[] {
+  const body = typeBody(source, name);
+  const parts = body.split('|').map(part => part.trim());
+  const out: string[] = [];
+  for (const part of parts) {
+    const quotedLiteral = part.match(/^'([^']*)'$/u);
+    if (quotedLiteral) {
+      out.push(quotedLiteral[1]);
+      continue;
+    }
+    assert.match(part, /^[A-Za-z0-9_]+$/u, part);
+    out.push(...literals(source, part));
+  }
+  return out;
+}
+
+function quoted(values: readonly string[]): string {
+  return values.map(value => JSON.stringify(value)).join(' | ');
+}
+
+function paramOf(id: string, name: string): PortParam {
+  const signature = Object.entries(mdm.signatures).find(([key]) => key === id)?.[1];
+  const param = signature?.params.find(item => item.name === name);
+  if (!param) assert.fail(`${id}.${name}`);
+  return param;
+}
+
+function unionLiterals(type: string): string[] {
+  return type.split('|').map(part => {
+    const match = part.trim().match(/^"([^"]*)"$/u);
+    assert.ok(match, part);
+    return match[1];
+  });
 }
 
 function assertTypeExpression(type: string, where: string): void {
@@ -166,6 +211,12 @@ test('every name in a type or a return is a marker, a literal, an object key or 
       assertTypeExpression(signature.returns, `${name}.${id}.returns`);
     }
   }
+  for (const [id, signature] of Object.entries(mdm.signatures)) {
+    signature.params.forEach((param, index) => {
+      assertTypeExpression(param.type, `mdm.${id}.params[${index}].type`);
+    });
+    assertTypeExpression(signature.returns, `mdm.${id}.returns`);
+  }
 });
 
 test('locate.byColumn returns the page envelope the engine declares', () => {
@@ -178,4 +229,68 @@ test('locate.byColumn returns the page envelope the engine declares', () => {
     if (name === 'items') continue;
     assert.ok(engineFields.includes(name), `${name} is not a field of the engine page spans`);
   }
+});
+
+test('mdm signature ids are exactly the capabilities', () => {
+  assert.deepEqual(sorted(Object.keys(mdm.signatures)), sorted(Object.keys(mdm.capabilities)));
+});
+
+test('closed sets match the identity contracts', () => {
+  const identity = readFileSync(path.join(CONTRACTS, 'identityUsersContracts.ts'), 'utf8');
+  const user = quoted(literals(identity, 'MdmUserStatus'));
+  const list = quoted(literals(identity, 'MdmListUsersStatusFilter'));
+  const role = quoted(literals(identity, 'MdmRoleTagMode'));
+  assert.equal(list, `${user} | "all"`);
+  assert.equal(paramOf('locate.users', 'status').type, list);
+  assert.equal(paramOf('locate.users', 'roleTagMode').type, role);
+
+  const named: string[] = [];
+  for (const file of readdirSync(CONTRACTS).filter(name => name.endsWith('Contracts.ts'))) {
+    const source = readFileSync(path.join(CONTRACTS, file), 'utf8');
+    for (const match of source.matchAll(/export type ([A-Za-z0-9_]+) = ([^;]+);/gu)) {
+      if (match[2].includes("'")) named.push(`${file}:${match[1]}`);
+    }
+  }
+  assert.deepEqual(named.sort(), [
+    'identityUsersContracts.ts:MdmListUsersStatusFilter',
+    'identityUsersContracts.ts:MdmRoleTagMode',
+    'identityUsersContracts.ts:MdmUserStatus',
+    'registrationContracts.ts:AccessRequestDecision',
+    'registrationContracts.ts:AccessRequestStatus',
+    'registrationContracts.ts:SelfRegistrationStatus',
+  ]);
+});
+
+test('docType lists exactly mdm.docTypes', () => {
+  for (const id of ['locate.byDocument', 'register.createOrAttach']) {
+    assert.deepEqual(unionLiterals(paramOf(id, 'docType').type), [...mdm.docTypes], id);
+  }
+});
+
+test('locate.users returns the page envelope the engine declares', () => {
+  const source = readFileSync(path.join(CONTRACTS, 'identityUsersContracts.ts'), 'utf8');
+  const match = source.match(/export interface MdmListUsersResult \{([^}]*)\}/);
+  assert.ok(match, 'MdmListUsersResult');
+  const engineFields = braceFields(match[0]);
+  const signatureFields = braceFields(mdm.signatures['locate.users'].returns);
+  assert.deepEqual(signatureFields, ['items', 'nextCursor']);
+  for (const name of signatureFields) {
+    assert.ok(engineFields.includes(name), `${name} is not a field of MdmListUsersResult`);
+  }
+});
+
+test('locate.byTag.tag is bound by role', () => {
+  assert.equal(paramOf('locate.byTag', 'tag').boundBy, 'role');
+});
+
+test('the three catalogs hold 12, 9 and 33 signatures and 51 distinct ids', () => {
+  assert.equal(Object.keys(tdm.signatures).length, 12);
+  assert.equal(Object.keys(ddm.signatures).length, 9);
+  assert.equal(Object.keys(mdm.signatures).length, 33);
+  const ids = new Set([
+    ...Object.keys(tdm.signatures),
+    ...Object.keys(ddm.signatures),
+    ...Object.keys(mdm.signatures),
+  ]);
+  assert.equal(ids.size, 51);
 });
