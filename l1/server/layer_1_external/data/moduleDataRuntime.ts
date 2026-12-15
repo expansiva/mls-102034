@@ -155,6 +155,16 @@ function matchesWhere<TRecord>(record: TRecord, where?: Partial<TRecord>): boole
   });
 }
 
+function definitionHasVersionColumn(definition: ResolvedTableDefinition): boolean {
+  return definition.columns.some((column) => column.name === 'version');
+}
+
+function omitVersionField<TRecord>(value: Partial<TRecord> | undefined): Partial<TRecord> {
+  const copy = { ...(value ?? {}) } as Partial<TRecord> & { version?: unknown };
+  delete copy.version;
+  return copy;
+}
+
 function ilikeEntries<TRecord>(ilike?: Partial<TRecord>): Array<[string, string]> {
   return Object.entries(ilike ?? {})
     .filter(([, value]) => value !== undefined && value !== null && String(value).trim() !== '')
@@ -314,6 +324,12 @@ class MemoryTableRepository<TRecord extends object> implements ITableRepository<
     const key = getPrimaryKey(this.definition, input.record as Record<string, unknown>);
     const index = this.records.findIndex((entry) => matchesWhere(entry, key as Partial<TRecord>));
     if (index >= 0) {
+      if (definitionHasVersionColumn(this.definition)) {
+        const currentVersion = Number((this.records[index] as Record<string, unknown>).version);
+        const incoming = omitVersionField(input.record);
+        this.records[index] = { ...incoming, version: currentVersion + 1 } as TRecord;
+        return;
+      }
       this.records[index] = { ...input.record };
       return;
     }
@@ -321,9 +337,24 @@ class MemoryTableRepository<TRecord extends object> implements ITableRepository<
   }
 
   public async update(input: { where: Partial<TRecord>; patch: Partial<TRecord> }): Promise<void> {
+    const versioned = definitionHasVersionColumn(this.definition);
     const record = this.records.find((entry) => matchesWhere(entry, input.where));
     if (!record) {
+      if (versioned) {
+        const existing = this.records.find((entry) => matchesWhere(entry, omitVersionField(input.where)));
+        if (existing) {
+          throw new AppError('CONFLICT', 'Record version is stale', 409, {
+            version: (existing as Record<string, unknown>).version,
+          });
+        }
+      }
       throw new AppError('NOT_FOUND', 'Record not found', 404, input.where);
+    }
+    if (versioned) {
+      Object.assign(record, omitVersionField(input.patch));
+      const currentVersion = Number((record as Record<string, unknown>).version);
+      (record as Record<string, unknown>).version = currentVersion + 1;
+      return;
     }
     Object.assign(record, input.patch);
   }
@@ -397,18 +428,22 @@ class PostgresTableRepository<TRecord extends object> implements ITableRepositor
 
   public async upsert(input: { record: TRecord }): Promise<void> {
     await this.executeMutation(input.record as Record<string, unknown>, async (executor) => {
+      const versioned = definitionHasVersionColumn(this.definition);
       const entries = Object.entries(input.record);
       const columns = entries.map(([key]) => quoteIdentifier(key));
       const placeholders = entries.map((_, index) => `$${index + 1}`);
-      const updateSql = entries
-        .filter(([key]) => !this.definition.primaryKey.includes(key))
-        .map(([key]) => `${quoteIdentifier(key)} = EXCLUDED.${quoteIdentifier(key)}`)
-        .join(', ');
+      const assignments = entries
+        .filter(([key]) => !this.definition.primaryKey.includes(key) && !(versioned && key === 'version'))
+        .map(([key]) => `${quoteIdentifier(key)} = EXCLUDED.${quoteIdentifier(key)}`);
+      if (versioned) {
+        const table = quoteIdentifier(this.definition.tableName);
+        assignments.push(`${quoteIdentifier('version')} = ${table}.${quoteIdentifier('version')} + 1`);
+      }
       await executor.query(
         `INSERT INTO ${quoteIdentifier(this.definition.tableName)} (${columns.join(', ')})
          VALUES (${placeholders.join(', ')})
          ON CONFLICT (${this.definition.primaryKey.map((key) => quoteIdentifier(key)).join(', ')})
-         DO UPDATE SET ${updateSql}`,
+         DO UPDATE SET ${assignments.join(', ')}`,
         entries.map(([, value]) => value),
       );
     });
@@ -416,24 +451,41 @@ class PostgresTableRepository<TRecord extends object> implements ITableRepositor
 
   public async update(input: { where: Partial<TRecord>; patch: Partial<TRecord> }): Promise<void> {
     await this.executeMutation(undefined, async (executor) => {
-      const patchEntries = Object.entries(input.patch).filter(([, value]) => value !== undefined);
-      if (patchEntries.length === 0) {
+      const versioned = definitionHasVersionColumn(this.definition);
+      const patchEntries = Object.entries(versioned ? omitVersionField(input.patch) : input.patch)
+        .filter(([, value]) => value !== undefined);
+      if (patchEntries.length === 0 && !versioned) {
         return;
       }
       const where = buildWhereClause(input.where, patchEntries.length + 1);
-      const setSql = patchEntries
-        .map(([key], index) => `${quoteIdentifier(key)} = $${index + 1}`)
-        .join(', ');
-      await executor.query(
-        `UPDATE ${quoteIdentifier(this.definition.tableName)} SET ${setSql} ${where.sql}`.trim(),
+      const setParts = patchEntries.map(([key], index) => `${quoteIdentifier(key)} = $${index + 1}`);
+      if (versioned) {
+        setParts.push(`${quoteIdentifier('version')} = ${quoteIdentifier('version')} + 1`);
+      }
+      const updated = await executor.query(
+        `UPDATE ${quoteIdentifier(this.definition.tableName)} SET ${setParts.join(', ')} ${where.sql} RETURNING 1`.trim(),
         [...patchEntries.map(([, value]) => value), ...where.params],
       );
-
-      if (requiresWriteBehind(this.definition)) {
+      if (versioned && updated.rows.length === 0) {
+        const probe = buildWhereClause(omitVersionField(input.where));
         const rows = await queryRows<Record<string, unknown>>(
           executor,
-          `SELECT * FROM ${quoteIdentifier(this.definition.tableName)} ${where.sql} LIMIT 1`,
-          where.params,
+          `SELECT ${quoteIdentifier('version')} AS version FROM ${quoteIdentifier(this.definition.tableName)} ${probe.sql} LIMIT 1`,
+          probe.params,
+        );
+        const current = rows[0];
+        if (current) {
+          throw new AppError('CONFLICT', 'Record version is stale', 409, { version: current.version });
+        }
+        throw new AppError('NOT_FOUND', 'Record not found', 404, input.where);
+      }
+
+      if (requiresWriteBehind(this.definition)) {
+        const follow = versioned ? buildWhereClause(omitVersionField(input.where)) : where;
+        const rows = await queryRows<Record<string, unknown>>(
+          executor,
+          `SELECT * FROM ${quoteIdentifier(this.definition.tableName)} ${follow.sql} LIMIT 1`,
+          follow.params,
         );
         const row = rows[0];
         if (row) {
@@ -663,4 +715,20 @@ const MEMORY_TABLE_STUB: ResolvedTableDefinition = {
 /** In-memory ITableRepository without the persistence registry — fixture for tests, not a generated app. */
 export function createMemoryTableRepository<TRecord extends object>(records: TRecord[]): ITableRepository<TRecord> {
   return new MemoryTableRepository(MEMORY_TABLE_STUB, records.map((row) => ({ ...row })));
+}
+
+/** Same repository the runtime uses, with a definition the caller supplies. */
+export function createDefinedMemoryTableRepository<TRecord extends object>(
+  definition: ResolvedTableDefinition,
+  records: TRecord[],
+): ITableRepository<TRecord> {
+  return new MemoryTableRepository(definition, records.map((row) => ({ ...row })));
+}
+
+/** Postgres repository bound to an executor the caller already opened. */
+export function createDefinedPostgresTableRepository<TRecord extends object>(
+  definition: ResolvedTableDefinition,
+  executor: PgExecutor,
+): ITableRepository<TRecord> {
+  return new PostgresTableRepository(definition, { projectId: definition.projectId } as AppEnv, executor);
 }
