@@ -71,6 +71,21 @@ export const tdm = {
     "audit": { "source": "platform", "sentence": "Says who changed what, and when · mdm_audit_log, insert only · an administrator · a write to a module table goes through the module data runtime, which writes no audit row; only MDM writes are audited", "platform": "missing", "evidence": "AuditLogService (core/DataRecordService.ts:158) is called only from l1/mdm usecases (numberSequenceUsecases.ts:108, identityUsecases.ts:189, internal/relationshipPersistence.ts:82, and the record service itself); no audit reference anywhere in moduleDataRuntime.ts; mdmImplementation.md §6" }
   },
 
+  "signatures": {
+    "read.byId": { "params": [{ "name": "id", "type": "string" }], "returns": "Row | null" },
+    "locate.byColumn": { "params": [{ "name": "where", "type": "Where" }, { "name": "orderBy", "type": "OrderBy", "optional": true }, { "name": "limit", "type": "number", "optional": true, "default": 20 }, { "name": "offset", "type": "number", "optional": true }], "returns": "{ items: Row[]; pageSize: number }" },
+    "locate.byText": { "params": [{ "name": "text", "type": "string" }, { "name": "fields", "type": "SearchFields" }], "returns": "Row[]" },
+    "count": { "params": [{ "name": "where", "type": "Where" }], "returns": "number" },
+    "listByForeignKey": { "params": [{ "name": "field", "type": "ForeignKey" }, { "name": "value", "type": "string" }], "returns": "Row[]" },
+    "create": { "params": [{ "name": "record", "type": "Row" }], "returns": "Row" },
+    "update": { "params": [{ "name": "id", "type": "string" }, { "name": "patch", "type": "Partial<Row>" }], "returns": "Row" },
+    "delete": { "params": [{ "name": "id", "type": "string" }], "returns": "void" },
+    "transition": { "params": [{ "name": "id", "type": "string" }, { "name": "status", "type": "Status" }], "returns": "Row" },
+    "uniqueKey": { "params": [{ "name": "columns", "type": "readonly string[]" }], "returns": "void" },
+    "transaction": { "params": [{ "name": "work", "type": "() => void" }], "returns": "void" },
+    "read.mdmRecord": { "params": [{ "name": "field", "type": "MdmField" }], "returns": "MdmRecord" }
+  },
+
   "storage": {
     "engine": "One Postgres table per entity, declared as a TableDefinition in the persistence file of the module and created by the schema bootstrap (l1/server/layer_1_external/persistence/schemaBootstrap.ts).",
     "tableName": "The physical name is namespaced by project and module — mls<projectId>_<module>_<entity>; the logical name, the one a repository is asked for, is the entity in lowercase (registry.ts:405-420).",

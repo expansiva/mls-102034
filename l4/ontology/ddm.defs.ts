@@ -65,6 +65,18 @@ export const ddm = {
     "read.mdmRecord": { "source": "platform", "sentence": "Reads the master record a group key points at, to label the line of the summary · ctx.mdm.entity.get({ mdmId }), and collection.getMany to hydrate a whole chart at once · the screen that shows the metric by customer, by professional or by product", "platform": "ready", "evidence": "l1/mdm/layer_3_usecases/mdmFacade.ts:237-243 (facade), :794 (MdmCollection); mdmImplementation.md §10" }
   },
 
+  "signatures": {
+    "aggregate.byWindow": { "params": [{ "name": "window", "type": "string" }, { "name": "groupBy", "type": "readonly string[]" }], "returns": "Row[]" },
+    "store.timeSeries": { "params": [{ "name": "timeColumn", "type": "string" }], "returns": "void" },
+    "read.window": { "params": [{ "name": "where", "type": "Where" }, { "name": "orderBy", "type": "OrderBy", "optional": true }, { "name": "limit", "type": "number", "optional": true }, { "name": "offset", "type": "number", "optional": true }], "returns": "Row[]" },
+    "refresh": { "params": [], "returns": "void" },
+    "rebuild": { "params": [], "returns": "void" },
+    "resample": { "params": [{ "name": "granularity", "type": "string" }], "returns": "Row[]" },
+    "retain": { "params": [{ "name": "olderThan", "type": "string" }], "returns": "void" },
+    "backfill": { "params": [{ "name": "from", "type": "string" }, { "name": "to", "type": "string" }], "returns": "void" },
+    "read.mdmRecord": { "params": [{ "name": "field", "type": "MdmField" }], "returns": "MdmRecord" }
+  },
+
   "storage": {
     "engine": "Either a Postgres table written by a recalculation, or — the way the platform does it — a materialized view declared in viewDefinitions of the module persistence and created by the schema bootstrap.",
     "hypertable": "timescale.hypertable of the TableDefinition names the time column and the chunk interval; without the extension the table is created as an ordinary one.",

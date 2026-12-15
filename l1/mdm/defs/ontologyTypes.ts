@@ -184,6 +184,21 @@ export interface DataFamilyCapability {
   evidence: string;
 }
 
+export interface PortParam {
+  name: string;
+  type: string;
+  optional?: boolean;
+  default?: string | number | boolean;
+  boundBy?: 'role';
+}
+
+export interface CapabilitySignature {
+  params: readonly PortParam[];
+  returns: string;
+}
+
+export const SIGNATURE_MARKERS = ['Row', 'Where', 'OrderBy', 'SearchFields', 'ForeignKey', 'Status', 'MdmField', 'MdmRecord', 'PlatformPatch', 'NamespacePatch'] as const;
+
 /**
  * The catalog a table of one family starts from, in the same spirit as `mdm.defs.ts`: the record it
  * carries, the lines the generator should keep in mind while writing it, what it may do, and the gap
@@ -199,6 +214,8 @@ export interface DataFamilyOntology {
   /** One line each, read whole into the fan-out prompt: what this family's table looks like. */
   recommendations: readonly string[];
   capabilities: Readonly<Record<string, DataFamilyCapability>>;
+  /** id → the port: parameters and return. The capability sentence stays the engine call. */
+  signatures: Readonly<Record<string, CapabilitySignature>>;
   /** id → one sentence about where and how the rows live. */
   storage: Readonly<Record<string, string>>;
   /** id → what the engine does today where it differs from this document. Listed, never hidden. */
