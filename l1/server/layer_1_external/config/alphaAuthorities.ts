@@ -42,24 +42,41 @@ export function moduleActorRefs(controllersDir: string): Promise<string[]> {
 }
 
 /**
- * Where a module's authority map sits relative to its controllers, one per L1 layout:
- * - `<module>/layer_1_external/adapters/http/controllers` → `<module>/layer_1_external/auth/` (the current
- *   generated L1: comandaRestaurante, agendaClinica, reembolsoDespesas);
- * - `<module>/layer_2_controllers` → `<module>/auth/` (the earlier layout).
- * Only `../../auth/` was tried until 13/10/2026, so the current layout always got [] and the alpha super user
+ * Assembly of the new L1, relative to that module's controllers directory
+ * (`<module>/layer_2_application/endpoints` → `<module>/layer_1_external/assembly.js`).
+ * One path: the authority search and the composition-root check both use it.
+ */
+export function moduleAssemblyRelativePath(controllersDir: string): string {
+  return `${controllersDir.replace(/\/$/u, '')}/../../layer_1_external/assembly.js`;
+}
+
+/**
+ * Where a module's authority map sits relative to its controllers, one per L1 layout.
+ * The first file that exists wins:
+ * - `<module>/layer_1_external/adapters/http/controllers` → `<module>/layer_1_external/auth/` (generated L1);
+ * - `<module>/layer_2_controllers` → `<module>/auth/` (the earlier layout);
+ * - `<module>/layer_2_application/endpoints` → `<module>/layer_1_external/assembly.js`
+ *   (`entries`: `{ grantId, actorRef, scope }`).
+ * Only `../../auth/` was tried until 13/10/2026, so the then-current layout always got [] and the alpha super user
  * added no actor: every generated controller answered FORBIDDEN_ACTOR.
  */
 const AUTHORITY_MAP_CANDIDATES = ['../../../auth/authorityMap.js', '../../auth/authorityMap.js'] as const;
 
 async function loadActorRefs(controllersDir: string): Promise<string[]> {
   const base = controllersDir.replace(/\/$/u, '');
-  const relativePath = AUTHORITY_MAP_CANDIDATES.map(candidate => `${base}/${candidate}`).find(path => existsSync(resolveProjectDistPath(path)));
+  const relativePath = [
+    ...AUTHORITY_MAP_CANDIDATES.map(candidate => `${base}/${candidate}`),
+    moduleAssemblyRelativePath(controllersDir),
+  ].find(path => existsSync(resolveProjectDistPath(path)));
   if (!relativePath) {
     return [];
   }
   const mod = await import(resolveProjectModuleImportUrl(relativePath));
   const entries = (mod as { entries?: Array<{ actorRef?: unknown }> }).entries;
-  if (!Array.isArray(entries)) return [];
+  if (!Array.isArray(entries)) {
+    console.warn(`[alpha] authority map at ${relativePath} has no entries list`);
+    return [];
+  }
   const seen = new Set<string>();
   const refs: string[] = [];
   for (const entry of entries) {

@@ -1,6 +1,7 @@
 /// <mls fileReference="_102034_/l1/server/layer_2_controllers/moduleRegistry.ts" enhancement="_blank" />
 import { existsSync, readdirSync } from 'node:fs';
 import { AppError, type BffHandler, type ControllerRoute, type ModuleBffRegistration, type RoutineResolution } from '/_102034_/l1/server/layer_2_controllers/contracts.js';
+import { moduleAssemblyRelativePath } from '/_102034_/l1/server/layer_1_external/config/alphaAuthorities.js';
 import { readProjectsConfig, resolveProjectDistPath, resolveProjectModuleImportUrl } from '/_102034_/l1/server/layer_1_external/config/projectConfig.js';
 
 const routerCache = new Map<string, Promise<Map<string, BffHandler>>>();
@@ -72,9 +73,13 @@ export async function loadRouterFromControllers(controllersDir: string): Promise
 // binds each repository port to its adapter factory via registerRepository(). It is discovered
 // through the same config link as the table definitions (persistenceModules[].tableDefsDir), so the
 // runtime never imports a client project directly — usecases resolve ports only after this ran.
-async function loadCompositionRoot(tableDefsDir: string, moduleId: string): Promise<void> {
+async function loadCompositionRoot(tableDefsDir: string, moduleId: string, controllersDir?: string): Promise<void> {
   const relativePath = `${tableDefsDir.replace(/\/$/u, '')}/registerRepositories.js`;
   if (!existsSync(resolveProjectDistPath(relativePath))) {
+    const assemblyPath = controllersDir ? moduleAssemblyRelativePath(controllersDir) : undefined;
+    if (assemblyPath && existsSync(resolveProjectDistPath(assemblyPath))) {
+      return;
+    }
     console.warn(`[moduleRegistry] module "${moduleId}" has no composition root (${relativePath}) — its repository ports will not resolve`);
     return;
   }
@@ -163,7 +168,11 @@ function getConfiguredModuleRegistrations(): ModuleBffRegistration[] {
             : {}),
           loadRouter: async () => {
             if (tableDefsDir) {
-              await loadCompositionRoot(tableDefsDir, moduleConfig.moduleId);
+              await loadCompositionRoot(
+                tableDefsDir,
+                moduleConfig.moduleId,
+                typeof moduleConfig.backendControllers === 'string' ? moduleConfig.backendControllers : undefined,
+              );
             }
             return typeof moduleConfig.backendControllers === 'string'
               ? loadRouterFromControllers(moduleConfig.backendControllers)
