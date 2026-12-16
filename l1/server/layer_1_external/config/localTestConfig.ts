@@ -159,6 +159,11 @@ function parsePersona(alias: LocalTestAlias, value: unknown): LocalTestPersona {
   return { alias, email, name, sub, personMdmId, cmUserId, authorities: parseAuthorities(record.authorities) };
 }
 
+/** The provisioner and the loader must resolve the same CM organization. */
+export function resolveLocalTestCmOrgId(projectId: string): string {
+  return projectOrganizationOf(Number(projectId))?.id ?? `runtime-test:${projectId}`;
+}
+
 function parseManifest(raw: unknown, projectId: string): LocalTestConfig {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) fail('local test session manifest is invalid');
   const manifest = raw as Record<string, unknown>;
@@ -175,8 +180,7 @@ function parseManifest(raw: unknown, projectId: string): LocalTestConfig {
     fail('local test session manifest is invalid');
   }
   // With a project file the bench uses the project's organization (app, bench and cm share it); without one, the legacy id.
-  const projectOrg = projectOrganizationOf(Number(projectId));
-  if (cmOrgId !== (projectOrg?.id ?? `runtime-test:${projectId}`)) fail('local test session manifest is invalid');
+  if (cmOrgId !== resolveLocalTestCmOrgId(projectId)) fail('local test session manifest is invalid');
   if (cmTarget !== CM_TARGET || storagePrefix !== STORAGE_PREFIX) fail('local test session manifest is invalid');
   if (Buffer.byteLength(cookieKey) < 32) fail('local test session manifest is invalid');
 

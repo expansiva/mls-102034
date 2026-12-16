@@ -1,5 +1,6 @@
 /// <mls fileReference="_102034_/l1/scripts/seedLocalTest.ts" enhancement="_blank" />
 import { readAppEnv } from '/_102034_/l1/server/layer_1_external/config/env.js';
+import { resolveLocalTestCmOrgId } from '/_102034_/l1/server/layer_1_external/config/localTestConfig.js';
 import { readProjectsConfig } from '/_102034_/l1/server/layer_1_external/config/projectConfig.js';
 import { resolveOrganizationBinding } from '/_102034_/l1/server/layer_1_external/config/onboardingConfig.js';
 import {
@@ -51,7 +52,7 @@ export function assertLocalSeedEnvironment(input: LocalTestSeedEnvironment): { d
   return { database: selected.database };
 }
 
-export async function runLocalTestSeed(): Promise<LocalTestSeedResult> {
+export async function runLocalTestSeed(): Promise<LocalTestSeedResult & { cmOrgId: string }> {
   const env = readAppEnv();
   const projects = readProjectsConfig();
   const projectId = projects.defaultProjectId;
@@ -74,7 +75,9 @@ export async function runLocalTestSeed(): Promise<LocalTestSeedResult> {
   if (!binding) {
     throw new Error('onboarding organization binding is missing');
   }
-  return ensureLocalTestPair(createDefaultRequestContext(), projects, binding, readMemberRoles(process.argv.slice(2)));
+  const cmOrgId = resolveLocalTestCmOrgId(String(projectId));
+  const result = await ensureLocalTestPair(createDefaultRequestContext(), projects, binding, readMemberRoles(process.argv.slice(2)));
+  return { ...result, cmOrgId };
 }
 
 /** Repeatable `--member-role <moduleId>.<Tipo>`. */
