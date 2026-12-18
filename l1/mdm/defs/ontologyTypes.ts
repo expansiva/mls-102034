@@ -61,11 +61,12 @@ export interface MdmDefField {
   /** Calculated when the row is read, never stored. */
   derived?: true;
   /**
-   * The system fills it; the user never sends it. Open to other values in the future.
+   * Who fills it; the user never sends it. `platform` = the platform writes it; `module` = the module flow
+   * writes it; `system` = the old value, handled as `platform`.
    * `derived` = calculated when the row is read, never stored; `filledBy` = who fills a stored value.
    * Absent = a person fills it.
    */
-  filledBy?: 'system';
+  filledBy?: 'platform' | 'module' | 'system';
   /** A prior read must supply this engine-owned value when a record is written. */
   writePrecondition?: boolean;
   /** Only when it differs from the id. */

@@ -33,7 +33,9 @@ export type OntologyPlatformStatus = 'ready' | 'partial' | 'missing';
 
 /**
  * Who writes the field. `derived` = the engine owns it, because it is calculated (`derived`) or filled
- * by the system (`filledBy`). It wins over `platform`: no form may offer it.
+ * by the platform (`filledBy` `platform`/`system`). It wins over `platform`: no form may offer it.
+ * A field with `filledBy: 'module'` is `module` and keeps `filledBy: 'module'`: the module flow fills it,
+ * so no form may offer it either.
  */
 export type OntologyOrigin = 'platform' | 'module' | 'derived';
 
@@ -53,8 +55,11 @@ export interface OntologyNode {
   nullable: boolean;
   collection: boolean;
   derived: boolean;
-  /** Copied when the field says the system fills a stored value. */
-  filledBy?: 'system';
+  /**
+   * Copied when the field says who fills a stored value: `platform` = the platform; `module` = the module
+   * flow, never the user; `system` = the old value, handled as `platform`. Absent = a person fills it.
+   */
+  filledBy?: 'platform' | 'module' | 'system';
   indexed: boolean;
   unique: boolean;
   /** Reusable value type of `mdm.types`. */
@@ -151,9 +156,9 @@ export function readPlatformStatus(sentence: string): OntologyPlatformStatus | u
   return found ? (found[1] as OntologyPlatformStatus) : undefined;
 }
 
-/** The engine owns the field: calculated on read, or filled by the system. */
+/** The engine owns the field: calculated on read, or filled by the platform (`module` is the module's own). */
 export function isEngineOwned(field: { derived?: boolean; filledBy?: string } | undefined): boolean {
-  return field?.derived === true || field?.filledBy !== undefined;
+  return field?.derived === true || field?.filledBy === 'platform' || field?.filledBy === 'system';
 }
 
 function uncapitalize(name: string): string {

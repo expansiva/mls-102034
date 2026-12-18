@@ -489,7 +489,31 @@ test('isEngineOwned is true only when the engine calculates or fills the field',
   assert.equal(isEngineOwned({}), false);
   assert.equal(isEngineOwned({ derived: true }), true);
   assert.equal(isEngineOwned({ filledBy: 'system' }), true);
+  assert.equal(isEngineOwned({ filledBy: 'platform' }), true);
+  assert.equal(isEngineOwned({ filledBy: 'module' }), false);
   assert.equal(isEngineOwned(undefined), false);
+});
+
+test('a module-table field filled by the module is the module\'s and keeps filledBy; by the platform it is derived', () => {
+  const originOf = (filledBy: 'module' | 'platform') => {
+    const withFilled = {
+      ...agendaClinicaEntityConsulta,
+      record: {
+        fields: {
+          ...agendaClinicaEntityConsulta.record.fields,
+          bookedBy: { type: 'uuid', filledBy },
+        },
+      },
+    } as unknown as Ns5OntologyEntityV3;
+    return resolveModuleEntity(withFilled, agendaIndex, mdm, agendaClinicaRules)
+      .columns.find(item => item.id === 'bookedBy');
+  };
+  const byModule = originOf('module');
+  assert.equal(byModule?.filledBy, 'module');
+  assert.equal(byModule?.origin, 'module');
+  const byPlatform = originOf('platform');
+  assert.equal(byPlatform?.filledBy, 'platform');
+  assert.equal(byPlatform?.origin, 'derived');
 });
 
 test('a module-table field filled by the system is engine-owned and keeps filledBy', () => {
