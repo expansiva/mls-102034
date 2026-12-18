@@ -27,6 +27,7 @@ import {
   type OntologyNode,
   type OntologyTreeView,
 } from '/_102034_/l2/mdm/resolveMdmEntity.js';
+import { isEngineOwned as isEngineOwnedViaSeam } from '/_102034_/l1/mdm/defs/resolveMdmEntity.js';
 import { mdm } from '/_102034_/l4/ontology/mdm.defs.js';
 import { tdm } from '/_102034_/l4/ontology/tdm.defs.js';
 import type { Ns5OntologyAnyEntity, Ns5OntologyEntityV3, Ns5OntologyIndexV3 } from '/_102035_/l2/solution/types.js';
@@ -492,6 +493,12 @@ test('isEngineOwned is true only when the engine calculates or fills the field',
   assert.equal(isEngineOwned({ filledBy: 'platform' }), true);
   assert.equal(isEngineOwned({ filledBy: 'module' }), false);
   assert.equal(isEngineOwned(undefined), false);
+});
+
+test('the l1 seam re-exports the same isEngineOwned: filledBy module is not the engine\'s', () => {
+  assert.equal(isEngineOwnedViaSeam, isEngineOwned);
+  assert.equal(isEngineOwnedViaSeam({ filledBy: 'module' }), false);
+  assert.equal(isEngineOwnedViaSeam({ filledBy: 'platform' }), true);
 });
 
 test('a module-table field filled by the module is the module\'s and keeps filledBy; by the platform it is derived', () => {
