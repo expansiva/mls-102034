@@ -27,7 +27,10 @@ test('initial insert is parameterized and does not stringify arrays', () => {
     sql,
     'INSERT INTO "mls_country" ("org_id", "code", "meta", "tags") VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING',
   );
-  assert.equal(buildSeedInsertSql('t', ['id'], 'test').includes('ON CONFLICT'), false);
+  assert.equal(
+    buildSeedInsertSql('t', ['id'], 'test'),
+    'INSERT INTO "t" ("id") VALUES ($1) ON CONFLICT DO NOTHING',
+  );
   assert.equal(serializeSeedValue('jsonb', { a: 1 }), '{"a":1}');
   assert.deepEqual(serializeSeedValue('text[]', ['x', 'y']), ['x', 'y']);
   assert.equal(serializeSeedValue('text', 'plain'), 'plain');
@@ -94,12 +97,14 @@ test('composite primary key and secondary unique count conflict then a new row',
   assert.equal(counts.initialInserted, 2);
   assert.equal(counts.initialConflicts, 2);
   assert.equal(counts.testInserted, 1);
-  const initialCalls = calls.filter((call) => call.sql.includes('ON CONFLICT DO NOTHING'));
+  const initialCalls = calls.slice(0, 4);
   assert.equal(initialCalls.length, 4);
+  assert.equal(initialCalls.every((call) => call.sql.includes('ON CONFLICT DO NOTHING')), true);
   assert.deepEqual(initialCalls[0].values, ['acme', 'BR', 'br@geo.test', '{"k":1}', ['a']]);
   assert.equal(initialCalls.every((call) => !call.sql.includes("'acme'")), true);
-  const testCalls = calls.filter((call) => !call.sql.includes('ON CONFLICT'));
+  const testCalls = calls.slice(4);
   assert.equal(testCalls.length, 1);
+  assert.equal(testCalls[0].sql.includes('ON CONFLICT DO NOTHING'), true);
   assert.equal(String(testCalls[0].values[1]), 'CL');
 });
 
@@ -155,7 +160,75 @@ test('test rows outside a test mode produce no SQL', async () => {
     serverMode: 'homologation',
     rebuiltTableNames: new Set([country.tableName]),
   });
-  assert.deepEqual(counts, { initialInserted: 1, initialConflicts: 0, testInserted: 0 });
+  assert.deepEqual(counts, { initialInserted: 1, initialConflicts: 0, testInserted: 0, testSkippedNoKey: 0 });
   assert.equal(calls.length, 1);
   assert.match(calls[0], /ON CONFLICT DO NOTHING/);
+});
+
+test('existing platform table inserts keyed test rows and keeps going after one failure', async () => {
+  const platform = table({
+    tableName: 'mdm_documents',
+    logicalTableName: 'mdm_documents',
+    columns: [
+      { name: 'mdmId', postgresType: 'text' },
+      { name: 'label', postgresType: 'text' },
+    ],
+    primaryKey: ['mdmId'],
+    seedRows: [
+      { mdmId: 'k1', label: 'kept' },
+      { label: 'no-key' },
+      { mdmId: 'bad', label: 'fails' },
+      { mdmId: 'k2', label: 'next' },
+    ],
+  });
+  const calls: Array<{ sql: string; values: unknown[] }> = [];
+  const counts = await applySeedRows({
+    async query(sql: string, values?: unknown[]) {
+      const bound = values ?? [];
+      if (bound[0] === 'bad') {
+        throw new Error('row rejected');
+      }
+      calls.push({ sql, values: bound });
+      return { rowCount: 1 };
+    },
+  }, [platform], {
+    projectMode: () => 'production',
+    serverMode: 'development',
+    rebuiltTableNames: new Set(),
+  });
+  assert.equal(counts.testInserted, 2);
+  assert.equal(counts.testSkippedNoKey, 1);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls.map((call) => call.values[0]), ['k1', 'k2']);
+  assert.equal(calls.every((call) => call.sql.includes('ON CONFLICT DO NOTHING')), true);
+
+  const productionCalls: string[] = [];
+  const production = await applySeedRows({
+    async query(sql: string) {
+      productionCalls.push(sql);
+      return { rowCount: 1 };
+    },
+  }, [platform], {
+    projectMode: () => 'development',
+    serverMode: 'production',
+    rebuiltTableNames: new Set(),
+  });
+  assert.equal(production.testInserted, 0);
+  assert.equal(production.testSkippedNoKey, 0);
+  assert.deepEqual(productionCalls, []);
+
+  const rebuiltCalls: string[] = [];
+  const rebuilt = await applySeedRows({
+    async query(sql: string) {
+      rebuiltCalls.push(sql);
+      return { rowCount: 1 };
+    },
+  }, [platform], {
+    projectMode: () => 'production',
+    serverMode: 'development',
+    rebuiltTableNames: new Set([platform.tableName]),
+  });
+  assert.equal(rebuilt.testInserted, 4);
+  assert.equal(rebuilt.testSkippedNoKey, 0);
+  assert.equal(rebuiltCalls.length, 4);
 });

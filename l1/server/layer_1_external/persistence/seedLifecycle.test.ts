@@ -322,7 +322,7 @@ if (process.env.RT118_CHILD === '1') {
           assert.equal(names.u, 'user');
           assert.equal(names.c, 'new');
           assert.equal('d' in names, false);
-          assert.equal('t2' in names, false);
+          assert.equal(names.t2, testMode ? 'later-test' : undefined);
           assert.equal('b' in names, false);
           assert.equal(names.t, testMode ? 'mass' : undefined);
           const betaAfter = await probe.query<{ id: string; name: string }>(

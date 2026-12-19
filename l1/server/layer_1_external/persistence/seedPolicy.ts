@@ -91,6 +91,14 @@ export function completeUniqueKeys(table: Pick<SeedPolicyTable, 'columns' | 'pri
   return keys;
 }
 
+/** True when the row fills every column of at least one complete unique key. */
+export function rowHasCompleteUniqueKey(
+  table: Pick<SeedPolicyTable, 'columns' | 'primaryKey' | 'indexes'>,
+  row: Record<string, unknown>,
+): boolean {
+  return completeUniqueKeys(table).some((key) => rowKeyToken(row, key) !== null);
+}
+
 function stableValue(value: unknown): string {
   if (value === null || typeof value !== 'object') {
     return JSON.stringify(value);

@@ -4,6 +4,7 @@ import type { ResolvedTableDefinition } from '/_102034_/l1/server/layer_1_extern
 import { usesPostgres } from '/_102034_/l1/server/layer_1_external/persistence/contracts.js';
 import {
   isTestSeedEligible,
+  rowHasCompleteUniqueKey,
   selectEligibleSeedRows,
   type SeedModeInput,
 } from '/_102034_/l1/server/layer_1_external/persistence/seedPolicy.js';
@@ -12,12 +13,13 @@ export interface SeedApplyCounts {
   initialInserted: number;
   initialConflicts: number;
   testInserted: number;
+  testSkippedNoKey: number;
 }
 
 export interface SeedApplyInput {
   projectMode: (projectId: string) => ProjectMode;
   serverMode: ProjectMode;
-  /** Physical names created by this rebuild. Test rows are written only for these tables. */
+  /** Physical names created by this rebuild. Only a test row with no complete unique key is limited to these tables. */
   rebuiltTableNames: ReadonlySet<string>;
 }
 
@@ -44,7 +46,7 @@ export function buildSeedInsertSql(
 ): string {
   const columns = columnNames.map((name) => quoteIdentifier(name)).join(', ');
   const placeholders = columnNames.map((_, index) => `$${index + 1}`).join(', ');
-  const conflict = purpose === 'initial' ? ' ON CONFLICT DO NOTHING' : '';
+  const conflict = purpose === 'initial' || purpose === 'test' ? ' ON CONFLICT DO NOTHING' : '';
   return `INSERT INTO ${quoteIdentifier(tableName)} (${columns}) VALUES (${placeholders})${conflict}`;
 }
 
@@ -79,17 +81,18 @@ function initialOrigin(definition: ResolvedTableDefinition): string {
 }
 
 /**
- * Writes initial rows for every Postgres table, then test rows only for tables created
- * in this rebuild and only when the mode allows them. Initial uses ON CONFLICT DO NOTHING
- * so an existing key is left unchanged. A test row that collides with initial is omitted
- * before INSERT; other test failures stay non-fatal for that table.
+ * Writes initial rows for every Postgres table, then test rows when the mode allows them.
+ * A deleted test row returns on the next test-mode bootstrap, the way initial already does.
+ * Initial and test both use ON CONFLICT DO NOTHING, so an existing key is left unchanged.
+ * A test row that collides with initial is omitted before INSERT. One failing test row warns
+ * and does not stop the others in the same table.
  */
 export async function applySeedRows(
   pool: Queryable,
   definitions: ResolvedTableDefinition[],
   input: SeedApplyInput,
 ): Promise<SeedApplyCounts> {
-  const counts: SeedApplyCounts = { initialInserted: 0, initialConflicts: 0, testInserted: 0 };
+  const counts: SeedApplyCounts = { initialInserted: 0, initialConflicts: 0, testInserted: 0, testSkippedNoKey: 0 };
   const postgres = definitions.filter((definition) => usesPostgres(definition));
 
   for (const definition of postgres) {
@@ -123,9 +126,7 @@ export async function applySeedRows(
   }
 
   for (const definition of postgres) {
-    if (!input.rebuiltTableNames.has(definition.tableName)) {
-      continue;
-    }
+    const rebuilt = input.rebuiltTableNames.has(definition.tableName);
     const modes = modeInput(definition, input);
     if (!isTestSeedEligible(modes)) {
       continue;
@@ -133,15 +134,19 @@ export async function applySeedRows(
     const eligible = selectEligibleSeedRows(definition, modes);
     const initialCount = definition.initialSeedRows?.length ?? 0;
     const testRows = eligible.slice(initialCount);
-    if (testRows.length === 0) {
-      continue;
-    }
-    try {
-      for (const row of testRows) {
-        const bound = bindRow(definition, row);
-        if (!bound) {
-          continue;
-        }
+    for (const row of testRows) {
+      if (!rebuilt && !rowHasCompleteUniqueKey(definition, row)) {
+        counts.testSkippedNoKey += 1;
+        console.warn(
+          `[seedApplier] test seed skipped for "${definition.tableName}": row has no complete unique key`,
+        );
+        continue;
+      }
+      const bound = bindRow(definition, row);
+      if (!bound) {
+        continue;
+      }
+      try {
         const result = await pool.query(
           buildSeedInsertSql(definition.tableName, bound.names, 'test'),
           bound.values,
@@ -149,12 +154,12 @@ export async function applySeedRows(
         if (result.rowCount && result.rowCount > 0) {
           counts.testInserted += result.rowCount;
         }
+      } catch (error) {
+        console.warn(
+          `[seedApplier] test seed failed for "${definition.tableName}":`,
+          error instanceof Error ? error.message : error,
+        );
       }
-    } catch (error) {
-      console.warn(
-        `[seedApplier] test seed failed for "${definition.tableName}":`,
-        error instanceof Error ? error.message : error,
-      );
     }
   }
 
