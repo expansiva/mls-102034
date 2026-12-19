@@ -376,7 +376,7 @@ export const mdm = {
     "attach.document": { "params": [{ "name": "mdmId", "type": "string" }, { "name": "category", "type": "string" }], "returns": "void" },
     "comment": { "params": [{ "name": "mdmId", "type": "string" }, { "name": "text", "type": "string" }], "returns": "void" },
     "tag": { "params": [{ "name": "mdmId", "type": "string" }, { "name": "tag", "type": "string" }], "returns": "void" },
-    "sequence.next": { "params": [{ "name": "scope", "type": "string" }], "returns": "number" },
+    "sequence.next": { "params": [{ "name": "scope", "type": "string", "optional": true, "default": "global" }], "returns": "string" },
     "config.kv": { "params": [{ "name": "key", "type": "string" }, { "name": "value", "type": "string", "optional": true }], "returns": "string" },
     "statusHistory.read": { "params": [{ "name": "mdmId", "type": "string" }], "returns": "Row[]" },
     "audit": { "params": [{ "name": "mdmId", "type": "string" }], "returns": "Row[]" },

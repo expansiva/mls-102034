@@ -33,7 +33,6 @@ const UNSIGNED_PLATFORM = [
   'attach.document',
   'audit',
   'comment',
-  'sequence.next',
   'statusHistory.read',
   'tag',
 ];
@@ -59,9 +58,12 @@ function sorted(values: Iterable<string>): string[] {
   return [...values].sort();
 }
 
+/** The platform capabilities that carry a signature besides the table ones (a module usecase reaches them on the facade). */
+const SIGNED_PLATFORM = ['read.mdmRecord', 'sequence.next'];
+
 function signatureIds(catalog: DataFamilyOntology): string[] {
   return sorted(Object.entries(catalog.capabilities)
-    .filter(([id, capability]) => capability.source === 'table' || id === 'read.mdmRecord')
+    .filter(([id, capability]) => capability.source === 'table' || SIGNED_PLATFORM.includes(id))
     .map(([id]) => id));
 }
 
@@ -187,7 +189,7 @@ function assertTypeExpression(type: string, where: string): void {
   assert.equal(depth, 0, `${where}: unclosed '{'`);
 }
 
-test('signature ids are the table capabilities plus read.mdmRecord', () => {
+test('signature ids are the table capabilities plus the signed platform ones', () => {
   for (const [name, catalog] of CATALOGS) {
     assert.deepEqual(sorted(Object.keys(catalog.signatures)), signatureIds(catalog), name);
   }
@@ -295,8 +297,8 @@ test('tdm update takes the version that was read, and version-never-bumped is go
   assert.equal('version-never-bumped' in tdm.knownDivergences, false);
 });
 
-test('the three catalogs hold 12, 9 and 33 signatures and 51 distinct ids', () => {
-  assert.equal(Object.keys(tdm.signatures).length, 12);
+test('the three catalogs hold 13, 9 and 33 signatures and 51 distinct ids', () => {
+  assert.equal(Object.keys(tdm.signatures).length, 13);
   assert.equal(Object.keys(ddm.signatures).length, 9);
   assert.equal(Object.keys(mdm.signatures).length, 33);
   const ids = new Set([
