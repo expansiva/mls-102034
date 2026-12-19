@@ -63,6 +63,7 @@ import {
   type MdmIdentityInviteResult,
 } from '/_102034_/l1/mdm/layer_3_usecases/identityUsecases.js';
 import { listUsers } from '/_102034_/l1/mdm/layer_3_usecases/identityUsers.js';
+import { nextSequence } from '/_102034_/l1/mdm/layer_3_usecases/numberSequenceUsecases.js';
 import type {
   MdmListUsersInput,
   MdmListUsersResult,
@@ -258,6 +259,7 @@ export interface MdmFacade {
   collection: MdmCollection;
   attachment: MdmAttachment;
   identity: MdmIdentity;
+  sequence: MdmSequence;
 }
 
 export function isUnrestrictedMdmCaller(moduleId?: string | null): boolean {
@@ -1016,6 +1018,32 @@ export class MdmIdentity {
   }
 }
 
+/**
+ * The next number of a counter, through the facade.
+ *
+ * `nextSequence` already worked (route `mdm.numberSequence.next`) but a module usecase only reaches what
+ * `ctx.mdm` exposes. This is the wiring, nothing more: the counter, its audit and its outbox are the same.
+ *
+ * The key is built HERE, from the caller module and the entity type, and is never taken raw: with a raw key
+ * one module could advance the counter of another. The value is the formatted text of the counter.
+ */
+export class MdmSequence {
+  public constructor(private readonly ctx: RequestContext) {}
+
+  public async next(input: { entityType: string; scope?: string }): Promise<string> {
+    const moduleId = this.ctx.moduleId;
+    if (!moduleId) {
+      throw new AppError('SEQUENCE_MODULE_REQUIRED', 'A sequence belongs to the calling module: the request has no moduleId.', 400);
+    }
+    if (!input.entityType) {
+      throw new AppError('SEQUENCE_ENTITY_TYPE_REQUIRED', 'A sequence belongs to an entity type: entityType is empty.', 400);
+    }
+    const sequenceKey = `${moduleId}.${input.entityType}.${input.scope ?? 'global'}`;
+    const issued = await nextSequence(this.ctx, { sequenceKey, scopeType: 'global' });
+    return issued.value;
+  }
+}
+
 export function createMdmFacade(ctx: RequestContext): MdmFacade {
   return {
     entity: new MdmEntity(ctx),
@@ -1023,5 +1051,6 @@ export function createMdmFacade(ctx: RequestContext): MdmFacade {
     collection: new MdmCollection(ctx),
     attachment: new MdmAttachment(ctx),
     identity: new MdmIdentity(ctx),
+    sequence: new MdmSequence(ctx),
   };
 }

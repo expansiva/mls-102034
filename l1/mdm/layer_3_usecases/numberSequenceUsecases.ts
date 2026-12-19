@@ -52,6 +52,9 @@ export async function nextSequence(ctx: RequestContext, params: NumberSequenceNe
       const pool = getMdmPgPool(env);
       const tableNames = getMdmTableNames(env.appEnv);
       return withPgTransaction(pool, async (client) => {
+        // FOR UPDATE locks only a row that exists: two first emissions of a new key would both INSERT and the
+        // second would fail on the unique index. The advisory lock makes every emission of one key take turns.
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [params.sequenceKey]);
         const rows = await queryRows<MdmNumberSequenceRecord>(
           client,
           `SELECT * FROM "${tableNames.numberSequence}" WHERE "sequenceKey" = $1 FOR UPDATE`,
