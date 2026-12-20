@@ -20,6 +20,12 @@ function writeJs(projectId: string, relative: string, body: unknown): void {
   writeFileSync(file, `export default ${JSON.stringify(body)};\n`);
 }
 
+function writeSource(projectId: string, moduleId: string, body: { outbound: unknown[] }): void {
+  const file = path.join(root, `mls-${projectId}`, 'l4', moduleId, 'integration.defs.js');
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, `export default ${JSON.stringify(body)};\n`);
+}
+
 function writeIntegration(
   projectId: string,
   moduleId: string,
@@ -48,6 +54,8 @@ before(() => {
       '900273': { root: '.', type: 'client' },
       '900274': { root: '.', type: 'client' },
       '900275': { root: '.', type: 'client' },
+      '900276': { root: '.', type: 'client' },
+      '900277': { root: '.', type: 'client' },
       '102033': { root: '.', type: 'master frontend' },
       '102034': { root: '.', type: 'master backend' },
     },
@@ -146,5 +154,30 @@ describe('moduleEventsIndex', () => {
       assert.equal(index.publishes.size, 2);
     });
     assert.equal(lines.length, 0);
+  });
+
+  it('reads the publishing module from source in a draft and warns when the draft is off', async () => {
+    const eventId = 'closed';
+    const body = { outbound: [{ id: eventId, kind: 'event', to: 'any', on: 'Record.create', description: '', entityRefs: [] }] };
+    writeSource('900276', 'publisherModule', body);
+    writeSource('900277', 'publisherModule', body);
+    const ref = moduleEventRefText({ module: 'publisherModule', eventId });
+    const previous = process.env.COLLAB_DRAFT;
+    process.env.COLLAB_DRAFT = 'x';
+    try {
+      const draftLines = await captureWarn(async () => {
+        const index = await moduleEventsIndex('900276');
+        assert.equal(index.publishes.has(ref), true);
+      });
+      assert.equal(draftLines.some((line) => line.includes('no L4 defs')), false);
+    } finally {
+      if (previous === undefined) delete process.env.COLLAB_DRAFT;
+      else process.env.COLLAB_DRAFT = previous;
+    }
+    const lines = await captureWarn(async () => {
+      const index = await moduleEventsIndex('900277');
+      assert.equal(index.publishes.size, 0);
+    });
+    assert.equal(lines.some((line) => line === '[events] no L4 defs for project 900277'), true);
   });
 });

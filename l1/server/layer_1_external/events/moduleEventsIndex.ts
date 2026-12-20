@@ -3,9 +3,7 @@
  * Who of the active release publishes each module event, and who declared they receive it.
  * A new release is a new process, so the maps are cached for the life of this one.
  */
-import { existsSync, readdirSync } from 'node:fs';
 import { distDefsReader } from '/_102034_/l1/workflow/assistantCatalogDefs.js';
-import { resolveProjectsPath } from '/_102034_/l1/server/layer_1_external/config/projectConfig.js';
 import {
   moduleEventRefText,
   type ModuleEventsIndex,
@@ -66,15 +64,14 @@ async function buildIndex(projectId: string): Promise<ModuleEventsIndex> {
   }
 
   const reader = distDefsReader(projectId);
-  const l4 = resolveProjectsPath(`dist/local/_${projectId}_/l4`);
-  if (!existsSync(l4)) return index;
-
   let moduleIds: string[];
   try {
-    moduleIds = readdirSync(l4, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && SAFE_NAME.test(entry.name))
-      .map((entry) => entry.name)
-      .sort();
+    const names = reader.folders('l4');
+    if (names.length === 0) {
+      warn(`no L4 defs for project ${projectId}`);
+      return index;
+    }
+    moduleIds = names.filter((name) => SAFE_NAME.test(name));
   } catch (error) {
     const message = error instanceof Error ? error.message : 'unreadable';
     warn(`events index unreadable: ${message}`);

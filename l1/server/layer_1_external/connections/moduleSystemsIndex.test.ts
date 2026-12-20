@@ -19,6 +19,18 @@ function writeJs(projectId: string, relative: string, body: unknown): void {
   writeFileSync(file, `export default ${JSON.stringify(body)};\n`);
 }
 
+function declareSource(projectId: string, moduleId: string, systemId: string): void {
+  const base = path.join(root, `mls-${projectId}`);
+  const integration = path.join(base, 'l4', moduleId, 'integration.defs.js');
+  const declaration = path.join(base, 'l1', moduleId, 'layer_1_external', 'connections', `${systemId}.js`);
+  mkdirSync(path.dirname(integration), { recursive: true });
+  mkdirSync(path.dirname(declaration), { recursive: true });
+  writeFileSync(integration, `export default ${JSON.stringify({
+    externalSystems: [{ id: systemId, title: 'Lookup', description: 'A public lookup.', settings: [], operations: [] }],
+  })};\n`);
+  writeFileSync(declaration, `export default ${JSON.stringify({ systemId })};\n`);
+}
+
 function declareSystem(projectId: string, moduleId: string, systemId: string): void {
   writeJs(projectId, `l4/${moduleId}/integration.defs.js`, {
     externalSystems: [{ id: systemId, title: 'Lookup', description: 'A public lookup.', settings: [], operations: [] }],
@@ -100,5 +112,27 @@ describe('moduleSystemsIndex', () => {
     const [first, second] = await Promise.all([moduleSystemsIndex('900265'), moduleSystemsIndex('900265')]);
     assert.equal(first, second);
     assert.equal(second.get('racing'), 'ordersModule');
+  });
+
+  it('reads the declaring module from source in a draft and warns when the draft is off', async () => {
+    declareSource('900266', 'ownerModule', 'draftLookup');
+    declareSource('900267', 'ownerModule', 'draftLookup');
+    const previous = process.env.COLLAB_DRAFT;
+    process.env.COLLAB_DRAFT = 'x';
+    try {
+      const draftLines = await captureWarn(async () => {
+        const index = await moduleSystemsIndex('900266');
+        assert.equal(index.get('draftLookup'), 'ownerModule');
+      });
+      assert.equal(draftLines.some((line) => line.includes('no L4 defs')), false);
+    } finally {
+      if (previous === undefined) delete process.env.COLLAB_DRAFT;
+      else process.env.COLLAB_DRAFT = previous;
+    }
+    const lines = await captureWarn(async () => {
+      const index = await moduleSystemsIndex('900267');
+      assert.equal(index.size, 0);
+    });
+    assert.equal(lines.some((line) => line === '[external] no L4 defs for project 900267'), true);
   });
 });
