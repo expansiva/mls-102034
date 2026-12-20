@@ -195,8 +195,8 @@ test('(T3) the platform Person resolves to five branches and seventeen links', (
   assert.equal(view.capabilities.find(item => item.id === 'locate.semantic')?.platform, 'missing');
   assert.equal(view.capabilities.find(item => item.id === 'link')?.platform, 'ready');
 
-  // A field the engine writes is filled by the system, never an editable platform field.
-  assert.equal(child(branch(view, 'identification'), 'tags').filledBy, 'system');
+  // A field the engine writes is filled by the platform, never an editable one.
+  assert.equal(child(branch(view, 'identification'), 'tags').filledBy, 'platform');
   assert.equal(child(branch(view, 'identification'), 'name').path, 'details.identification.name');
 });
 

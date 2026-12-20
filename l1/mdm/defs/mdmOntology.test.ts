@@ -195,7 +195,7 @@ test('engine extras stay out of the catalog and the flat document stays distinct
   for (const name of MDM_ENGINE_COMPAT_DETAIL_KEYS) {
     assert.equal(catalogFields.has(name), false, `${name} is not a universal or subtype input`);
   }
-  assert.equal(mdm.groups.base.fields.contacts.filledBy, 'system');
+  assert.equal(mdm.groups.base.fields.contacts.filledBy, 'platform');
   assert.match(mdm.knownDivergences['contacts-written-from-input'], /filled by the system from HasContact/);
   assert.match(mdm.knownDivergences['grouped-document'], /target/);
   assert.match(mdm.knownDivergences['grouped-document'], /FLAT/);
