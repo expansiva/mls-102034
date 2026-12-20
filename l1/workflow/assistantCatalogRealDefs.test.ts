@@ -46,6 +46,7 @@ function readerOf(root: string): DefsReader {
   const at = (file: string): string => path.join(root, file);
   return {
     list: (folder) => (existsSync(at(folder)) ? readdirSync(at(folder)).filter((name) => name.endsWith('.defs.js')).sort() : []),
+    folders: () => [],
     async read(file, exportName) {
       if (!existsSync(at(file))) return undefined;
       return ((await import(pathToFileURL(at(file)).href)) as Record<string, unknown>)[exportName];

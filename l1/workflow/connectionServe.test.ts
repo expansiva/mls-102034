@@ -21,6 +21,7 @@ type Files = Record<string, unknown>;
 function reader(files: Files): DefsReader {
   return {
     list: (folder) => Object.keys(files).filter((file) => file.startsWith(`${folder}/`)).map((file) => file.slice(folder.length + 1)).sort(),
+    folders: () => [],
     async read(file) {
       const value = files[file];
       if (value instanceof Error) throw value;

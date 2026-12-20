@@ -122,6 +122,7 @@ describe('external hook', () => {
     const projects: string[] = [];
     const reader: DefsReader = {
       list: () => ['receive.defs.js'],
+      folders: () => [],
       async read() {
         return {
           data: { requests: [{ route: `${MODULE}.receive.accept`, serves: `${SYSTEM}.receive` }] },

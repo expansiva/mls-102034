@@ -1,8 +1,11 @@
 /// <mls fileReference="_102034_/l1/workflow/assistantCatalogDefs.test.ts" enhancement="_blank"/>
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { createAssistantCatalogSource, parseAssistantCatalog, type AssistantCatalogItem } from '/_102034_/l1/workflow/assistantCatalog.js';
-import { buildCatalogFromDefs, defsCatalogImporter, type DefsReader } from '/_102034_/l1/workflow/assistantCatalogDefs.js';
+import { buildCatalogFromDefs, defsCatalogImporter, distDefsReader, setDefsSourceFallbackForTests, type DefsReader } from '/_102034_/l1/workflow/assistantCatalogDefs.js';
 import { projectCatalog } from '/_102034_/l1/workflow/releaseCatalogDelivery.js';
 
 const APP = '999001';
@@ -15,6 +18,7 @@ function reader(files: Files, json: Record<string, unknown>): DefsReader & { rea
   return {
     reads,
     list: (folder) => Object.keys(files).filter((file) => file.startsWith(`${folder}/`) && !file.slice(folder.length + 1).includes('/') && file.endsWith('.defs.js')).map((file) => file.slice(folder.length + 1)).sort(),
+    folders: () => [],
     async read(file) {
       reads.push(file);
       const value = files[file];
@@ -419,4 +423,37 @@ test('rt247: every action the builder makes is accepted by the projection onto t
   assert.equal(projected.commands.length + projected.queries.length, itemsOf(catalog).length);
   assert.equal(projected.issues.some((issue) => issue.startsWith('ACTION_NOT_IN_CONTRACT')), false);
   assert.equal('lookups' in projected || 'entities' in projected, false);
+});
+
+test('rt389: a draft reads the L4 source when the dist is missing; without the draft the same folder is empty', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'rt389-'));
+  const projectId = '389001';
+  const moduleId = 'frota';
+  const marker = { event: 'vehicle.fueled' };
+  const previousCwd = process.cwd();
+  const previousDraft = process.env.COLLAB_DRAFT;
+  try {
+    writeFileSync(path.join(root, 'config.json'), `${JSON.stringify({ defaultProjectId: projectId, projects: { [projectId]: {} } })}\n`);
+    const defsDir = path.join(root, `mls-${projectId}`, 'l4', moduleId);
+    mkdirSync(defsDir, { recursive: true });
+    writeFileSync(path.join(defsDir, 'integration.defs.ts'), `export default ${JSON.stringify(marker)};\n`);
+    process.chdir(root);
+    setDefsSourceFallbackForTests(false);
+
+    process.env.COLLAB_DRAFT = 'team-389001';
+    const draft = distDefsReader(projectId);
+    assert.deepEqual(draft.folders('l4'), [moduleId]);
+    assert.deepEqual(await draft.read(`l4/${moduleId}/integration.defs.ts`, 'default'), marker);
+
+    delete process.env.COLLAB_DRAFT;
+    const release = distDefsReader(projectId);
+    assert.deepEqual(release.folders('l4'), []);
+    assert.equal(await release.read(`l4/${moduleId}/integration.defs.ts`, 'default'), undefined);
+  } finally {
+    process.chdir(previousCwd);
+    if (previousDraft === undefined) delete process.env.COLLAB_DRAFT;
+    else process.env.COLLAB_DRAFT = previousDraft;
+    setDefsSourceFallbackForTests(false);
+    rmSync(root, { recursive: true, force: true });
+  }
 });

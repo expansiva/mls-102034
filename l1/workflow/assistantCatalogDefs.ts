@@ -16,6 +16,8 @@ import { parseContractSource, type AsContractRoute, type AsTypeNode } from '/_10
 export interface DefsReader {
   /** Sorted `*.defs.js` names of a folder of the app's dist (relative to `_<app>_/`); `[]` when the folder is absent. */
   list(folder: string): string[];
+  /** Sorted subdirectory names of a folder, by the same path as `list`; `[]` when the folder is absent. */
+  folders(folder: string): string[];
   /** One export (`definition`, or `default` for L4) of a dist file; `undefined` when the file is absent; throws when it cannot be read. */
   read(file: string, exportName: 'definition' | 'default'): Promise<unknown | undefined>;
   /** A JSON file of the dist; `undefined` when absent. */
@@ -46,7 +48,7 @@ function dataOf(definition: unknown): Rec {
   return rec(rec(definition).data);
 }
 
-/** The reader of the running release: dist files only, never the source fallback. */
+/** The reader of the running release. Source is used only when the dist file is missing and either the cm bench asked for it or this process is a draft. */
 let defsSourceFallback = false;
 
 /** Test only (the cm bench with `projectRoot`): a release folder that is missing is read from the source of the project instead. Off by default. */
@@ -54,17 +56,29 @@ export function setDefsSourceFallbackForTests(enabled: boolean): void {
   defsSourceFallback = enabled;
 }
 
+/** Same rule as the cm-bench fallback. A draft (`COLLAB_DRAFT`, set for the child process) reads the source when the dist is missing. No second flag. */
+function readSourceWhenDistMissing(): boolean {
+  const draft = process.env.COLLAB_DRAFT;
+  return defsSourceFallback || (typeof draft === 'string' && draft !== '');
+}
+
 export function distDefsReader(projectId: string): DefsReader {
   const distPath = (file: string): string => {
     const dist = resolveProjectsPath(`dist/local/_${projectId}_/${file}`);
-    if (!defsSourceFallback || existsSync(dist)) return dist;
+    if (!readSourceWhenDistMissing() || existsSync(dist)) return dist;
     const source = resolveProjectsPath(`mls-${projectId}/${file}`);
     return [source, source.replace(/\.js$/u, '.ts')].find((candidate) => existsSync(candidate)) ?? dist;
   };
   return {
     list(folder) {
       const dir = distPath(folder);
-      return existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith('.defs.js') || (defsSourceFallback && name.endsWith('.defs.ts'))).sort() : [];
+      const fromSource = readSourceWhenDistMissing();
+      return existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith('.defs.js') || (fromSource && name.endsWith('.defs.ts'))).sort() : [];
+    },
+    folders(folder) {
+      const dir = distPath(folder);
+      if (!existsSync(dir)) return [];
+      return readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
     },
     async read(file, exportName) {
       const path = distPath(file);

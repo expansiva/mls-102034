@@ -107,6 +107,7 @@ describe('publishModuleEvent', () => {
     ]);
     const reader: DefsReader = {
       list: (folder) => [...files.keys()].filter((file) => file.startsWith(`${folder}/`)).map((file) => file.slice(folder.length + 1)).sort(),
+      folders: () => [],
       read: async (file) => files.get(file),
       json: () => undefined,
       text: () => undefined,
