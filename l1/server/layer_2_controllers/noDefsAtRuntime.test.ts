@@ -20,8 +20,15 @@ const DECISION = 'DECISION (Wagner, 22/12/2026): a `.defs.ts` is a planning file
   + 'field to the route description (`contracts.ts`) and have the generator write it.';
 
 const L1 = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
-/** Closed list: the router skips defs by name; the candidate store only keeps the names of the files of the New Release. */
-const EXCEPTIONS = new Set(['server/layer_2_controllers/moduleRegistry.ts', 'server/layer_1_external/candidate/candidateStore.ts']);
+/**
+ * Closed list: the router skips defs by name; the candidate store only keeps the names of the files of the New Release;
+ * the server refuses a request for a `.defs.js` with its reason (it reads no def).
+ */
+const EXCEPTIONS = new Set([
+  'server/layer_2_controllers/moduleRegistry.ts',
+  'server/layer_1_external/candidate/candidateStore.ts',
+  'server/layer_1_external/transport/http/startServer.ts',
+]);
 const READER_OF_THE_AGENTS = '/l2/shared/platformCatalog';
 
 function sourcesOf(dir: string): string[] {

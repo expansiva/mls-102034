@@ -615,6 +615,8 @@ export async function resolveSessionInfoBody(
   }, modules);
 }
 
+const DEFS_NOT_SERVED = 'A `.defs.ts` is a planning file, and only the agents read it. It is never compiled, so the app has no `.defs.js` to serve.';
+
 /**
  * `/health`. A draft child (COLLAB_DRAFT set) also says whose it is, so the proxy never trusts a port that answers for another
  * draft or project (rt198). Ids only, no data of a person; the principal answers the plain `{ ok: true }`.
@@ -903,13 +905,13 @@ export async function handleHttpRequest(
     if (kind === 'module') {
       const compiled = getCompiledStaticFile(url);
       if (!compiled) {
+        // A def is never built, so it is never served: say why instead of "not found".
+        const error = url.split('?')[0].endsWith('.defs.js')
+          ? { code: 'DEFS_NOT_SERVED', message: DEFS_NOT_SERVED }
+          : { code: 'NOT_FOUND', message: 'Route not found' };
         return {
           statusCode: 404,
-          body: {
-            ok: false,
-            data: null,
-            error: { code: 'NOT_FOUND', message: 'Route not found' },
-          },
+          body: { ok: false, data: null, error },
         };
       }
       return {

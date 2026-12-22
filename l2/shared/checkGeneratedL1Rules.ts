@@ -31,6 +31,7 @@ export const CHECK_GENERATED_L1_RULES = [
   'deno-api',
   'process-internal',
   'dynamic-import',
+  'defs-import',
 ] as const;
 
 const NODE_MODULES = new Set([
@@ -58,6 +59,24 @@ const REFERENCE_RULES = new Map<string, string>([
   ['EventSource', 'network-global'],
   ['Deno', 'deno-api'],
 ]);
+
+/** A `.defs` file is planning, read only by the agents: the generated code never imports one by value (a type may). */
+function isDefsModule(name: string | null): boolean {
+  return !!name && /\.defs(?:\.js|\.ts)?$/u.test(name);
+}
+
+/** `import type`, `export type`, or a list where every name is marked `type`: nothing of the module reaches the output. */
+function bringsOnlyTypes(ts: TsApi, node: TsNode): boolean {
+  if (ts.isExportDeclaration(node)) {
+    if (node.isTypeOnly) return true;
+    return !!node.exportClause && ts.isNamedExports(node.exportClause) && node.exportClause.elements.every((item: TsNode) => item.isTypeOnly);
+  }
+  const clause = node.importClause;
+  if (!clause) return false;
+  if (clause.isTypeOnly) return true;
+  return !clause.name && !!clause.namedBindings && ts.isNamedImports(clause.namedBindings)
+    && clause.namedBindings.elements.every((item: TsNode) => item.isTypeOnly);
+}
 
 function isForbiddenModule(name: string | null): boolean {
   if (!name) return false;
@@ -134,13 +153,16 @@ function checkOne(ts: TsApi, file: string, text: string, findings: L1Finding[], 
   const visit = (node: TsNode): void => {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
       if (isForbiddenModule(literalText(node.moduleSpecifier))) add(node, 'node-module');
+      if (isDefsModule(literalText(node.moduleSpecifier)) && !bringsOnlyTypes(ts, node)) add(node, 'defs-import');
     } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
       if (isForbiddenModule(literalText(node.moduleReference.expression))) add(node, 'node-module');
+      if (isDefsModule(literalText(node.moduleReference.expression)) && !node.isTypeOnly) add(node, 'defs-import');
     } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
       const arg = node.arguments[0];
       const name = literalText(arg);
       if (name == null) add(node, 'dynamic-import');
       else if (isForbiddenModule(name)) add(node, 'node-module');
+      else if (isDefsModule(name)) add(node, 'defs-import');
     } else if (ts.isCallExpression(node)) {
       const called = calleeName(node.expression);
       if (called === 'fetch') add(node, 'network-global');
