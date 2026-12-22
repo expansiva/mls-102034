@@ -300,9 +300,66 @@ export type BffHandler = (input: IRequestEnvelope) => Promise<BffResponse>;
 
 // Self-describing route exported by a hexagonal http controller, so the runtime can discover
 // routes by enumerating the module's controllers folder (no generated router file).
-export interface ControllerRoute {
+/**
+ * What a module says about itself in its generated code, read by the server at run time.
+ *
+ * DECISION (Wagner, 22/12/2026): a `.defs.ts` is a planning file, and only the agents read it. The server uses what
+ * the generated code exports. Do not go back to reading a def here, not even as text. If one more fact is needed, add
+ * a field to these types and have the generator write it.
+ */
+export interface ControllerRoute extends RouteFacts {
   key: string;
   handler: BffHandler;
+}
+
+export interface RouteFacts {
+  /** What the assistant sees. Without it, the route is not offered. */
+  describe?: RouteDescription;
+  /** `<connectionId>.<operationId>` this route answers. */
+  serves?: string;
+  /** `<module>.<eventId>` this route receives. */
+  consumes?: string;
+}
+
+export interface RouteDescription {
+  kind: 'cmd' | 'qry';
+  /** Tells this route from the others of the module: the assistant chooses by it. */
+  title: string;
+  /** Local ids of the actors that may run it. */
+  actors: readonly string[];
+  inputs: readonly RouteInput[];
+  /**
+   * Routes with the same `action` and the same inputs are one action, with the id `<module>.<action>`. A command only.
+   * Alone, a route keeps the id of its own `key`: the ids are stored by the assistant and by the agents.
+   */
+  action?: string;
+  /** The query takes `page` and `pageSize`. */
+  paged?: true;
+  /** For the agents: what it is for, in one sentence. */
+  purpose?: string;
+  /** For the agents: readable name of what it is about. */
+  subject?: string;
+}
+
+export interface RouteInput {
+  path: string;
+  /** An `enum` travels as text. */
+  type: 'string' | 'text' | 'uuid' | 'record' | 'date' | 'timestamp' | 'money' | 'integer' | 'number' | 'boolean' | 'enum';
+  required?: true;
+  role?: 'ref' | 'version';
+  /** Only with `values`. */
+  label?: string;
+  values?: ReadonlyArray<{ value: string; label: string }>;
+}
+
+export interface ModuleDescription {
+  title: string;
+  /** Events the module publishes. `to`: one module, or every one when absent. */
+  publishes?: ReadonlyArray<{ eventId: string; to?: string }>;
+  /** Outside systems the module declares in `layer_1_external/connections/<id>`. */
+  systems?: readonly string[];
+  /** Facts of routes whose code does not carry them: a module that is not generated again. */
+  routes?: Readonly<Record<string, RouteFacts>>;
 }
 
 export interface ModuleBffRegistration {

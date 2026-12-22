@@ -49,24 +49,45 @@ export function selectControllerFiles(entries: readonly string[]): string[] {
   });
 }
 
-export async function loadRouterFromControllers(controllersDir: string): Promise<Map<string, BffHandler>> {
+/**
+ * The routes the controllers of a folder export: what the router registers and what `moduleFacts` describes. Without
+ * `onFileError`, a controller that does not load throws; with it, the file is reported and the others still load.
+ */
+export async function loadControllerRoutes(
+  controllersDir: string,
+  onFileError?: (file: string, error: unknown) => void,
+): Promise<ControllerRoute[]> {
   const dir = resolveProjectDistPath(controllersDir);
-  const router = new Map<string, BffHandler>();
+  const loaded: ControllerRoute[] = [];
   const files = selectControllerFiles(readdirSync(dir));
   for (const file of files) {
     const moduleUrl = resolveProjectModuleImportUrl(`${controllersDir.replace(/\/$/u, '')}/${file}`);
-    const mod = await import(moduleUrl);
+    let mod: unknown;
+    try {
+      mod = await import(moduleUrl);
+    } catch (error: unknown) {
+      if (!onFileError) {
+        throw error;
+      }
+      onFileError(file, error);
+      continue;
+    }
     const routes = (mod as { routes?: ControllerRoute[] }).routes;
     if (!Array.isArray(routes)) {
       continue;
     }
     for (const route of routes) {
       if (route && typeof route.key === 'string' && typeof route.handler === 'function') {
-        router.set(route.key, route.handler);
+        loaded.push(route);
       }
     }
   }
-  return router;
+  return loaded;
+}
+
+export async function loadRouterFromControllers(controllersDir: string): Promise<Map<string, BffHandler>> {
+  const routes = await loadControllerRoutes(controllersDir);
+  return new Map(routes.map((route) => [route.key, route.handler]));
 }
 
 // Hexagonal model: the module's composition root (registerRepositories.js inside its tableDefsDir)
