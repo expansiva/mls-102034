@@ -2,8 +2,10 @@
 /**
  * Who of the active release publishes each module event, and who declared they receive it.
  * A new release is a new process, so the maps are cached for the life of this one.
+ * Both come from `moduleFacts`, never from a def: see the decision in `moduleFacts.ts`.
  */
-import { distDefsReader } from '/_102034_/l1/workflow/assistantCatalogDefs.js';
+import { readProjectsConfig } from '/_102034_/l1/server/layer_1_external/config/projectConfig.js';
+import { moduleFacts, type ModuleFactsEntry } from '/_102034_/l1/server/layer_2_controllers/moduleFacts.js';
 import {
   moduleEventRefText,
   type ModuleEventsIndex,
@@ -14,33 +16,6 @@ const cache = new Map<string, Promise<ModuleEventsIndex>>();
 
 function warn(message: string): void {
   console.warn(`[events] ${message}`);
-}
-
-function rec(value: unknown): Record<string, unknown> | undefined {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
-  return value as Record<string, unknown>;
-}
-
-function itemsOf(loaded: unknown, field: 'inbound' | 'outbound'): Record<string, unknown>[] {
-  const root = rec(loaded);
-  if (root === undefined) return [];
-  const list = root[field];
-  if (!Array.isArray(list)) return [];
-  const items: Record<string, unknown>[] = [];
-  for (const item of list) {
-    const row = rec(item);
-    if (row !== undefined) items.push(row);
-  }
-  return items;
-}
-
-function eventIdOf(row: Record<string, unknown>): string | undefined {
-  if (row.kind !== 'event') return undefined;
-  const event = row.event;
-  if (typeof event === 'string' && event !== '') return event;
-  const id = row.id;
-  if (typeof id === 'string' && id !== '') return id;
-  return undefined;
 }
 
 function emptyIndex(): ModuleEventsIndex {
@@ -63,49 +38,38 @@ async function buildIndex(projectId: string): Promise<ModuleEventsIndex> {
     return index;
   }
 
-  const reader = distDefsReader(projectId);
-  let moduleIds: string[];
+  let modules: readonly ModuleFactsEntry[];
+  let siblings: Set<string>;
   try {
-    const names = reader.folders('l4');
-    if (names.length === 0) {
-      warn(`no L4 defs for project ${projectId}`);
-      return index;
-    }
-    moduleIds = names.filter((name) => SAFE_NAME.test(name));
+    modules = (await moduleFacts(projectId)).modules.filter((module) => SAFE_NAME.test(module.moduleId));
+    // A destination is any module of the release, with a backend or not.
+    siblings = new Set((readProjectsConfig().projects[projectId]?.modules ?? []).map((entry) => entry.moduleId));
   } catch (error) {
     const message = error instanceof Error ? error.message : 'unreadable';
     warn(`events index unreadable: ${message}`);
     return index;
   }
+  if (modules.length === 0) {
+    warn(`no modules for project ${projectId}`);
+    return index;
+  }
 
-  const modules = new Set(moduleIds);
-  const inbound: { moduleId: string; from: string; eventId: string }[] = [];
-
-  for (const moduleId of moduleIds) {
-    let loaded: unknown;
-    try {
-      loaded = await reader.read(`l4/${moduleId}/integration.defs.js`, 'default');
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'unreadable';
-      warn(`integration defs unreadable: ${message}`);
-      continue;
-    }
-    if (loaded === undefined) continue;
-
-    for (const row of itemsOf(loaded, 'outbound')) {
-      const eventId = eventIdOf(row);
-      if (eventId === undefined) continue;
+  for (const { moduleId, moduleDescription } of modules) {
+    const published: unknown = moduleDescription?.publishes;
+    if (!Array.isArray(published)) continue;
+    for (const row of published as readonly unknown[]) {
+      const { eventId, to: toRaw } = (row ?? {}) as { eventId?: unknown; to?: unknown };
+      if (typeof eventId !== 'string' || eventId === '') continue;
       if (!SAFE_NAME.test(eventId)) {
         warn('event id refused: not a plain id');
         continue;
       }
-      const toRaw = row.to;
       const to = typeof toRaw === 'string' && toRaw !== '' ? toRaw : 'any';
-      if (to !== 'any' && (to === moduleId || !modules.has(to))) {
-        warn(`event destination refused: not a sibling (${moduleEventRefText({ module: moduleId, eventId })})`);
+      const ref = moduleEventRefText({ module: moduleId, eventId });
+      if (to !== 'any' && (to === moduleId || !siblings.has(to))) {
+        warn(`event destination refused: not a sibling (${ref})`);
         continue;
       }
-      const ref = moduleEventRefText({ module: moduleId, eventId });
       if (index.publishes.has(ref)) {
         warn(`event id refused: published twice (${ref})`);
         index.publishes.delete(ref);
@@ -113,34 +77,26 @@ async function buildIndex(projectId: string): Promise<ModuleEventsIndex> {
       }
       index.publishes.set(ref, { to });
     }
+  }
 
-    for (const row of itemsOf(loaded, 'inbound')) {
-      const eventId = eventIdOf(row);
-      if (eventId === undefined) continue;
-      const from = row.from;
-      if (typeof from !== 'string' || from === '') continue;
+  // Who receives is who has a route with `consumes`. A module with two such routes is queued once.
+  const receivers = new Map<string, Set<string>>();
+  for (const { moduleId, routes } of modules) {
+    for (const { consumes } of routes) {
+      if (typeof consumes !== 'string' || consumes === '') continue;
       // `organization` is the platform's own event catalogue, not a sibling module: nothing to match it against here.
-      if (from === 'organization') continue;
-      inbound.push({ moduleId, from, eventId });
+      if (consumes.startsWith('organization.')) continue;
+      receivers.set(consumes, (receivers.get(consumes) ?? new Set<string>()).add(moduleId));
     }
   }
 
   for (const [ref, publish] of index.publishes) {
-    const declared: string[] = [];
-    for (const row of inbound) {
-      const want = moduleEventRefText({ module: row.from, eventId: row.eventId });
-      if (want !== ref) continue;
-      if (publish.to !== 'any' && publish.to !== row.moduleId) continue;
-      declared.push(row.moduleId);
-    }
-    declared.sort();
-    index.consumers.set(ref, declared);
+    const found = [...(receivers.get(ref) ?? [])].filter((moduleId) => publish.to === 'any' || publish.to === moduleId);
+    index.consumers.set(ref, found.sort());
   }
 
-  for (const row of inbound) {
-    const ref = moduleEventRefText({ module: row.from, eventId: row.eventId });
-    if (index.publishes.has(ref)) continue;
-    warn(`event subscriber refused: nobody publishes (${ref})`);
+  for (const ref of receivers.keys()) {
+    if (!index.publishes.has(ref)) warn(`event subscriber refused: nobody publishes (${ref})`);
   }
 
   return index;

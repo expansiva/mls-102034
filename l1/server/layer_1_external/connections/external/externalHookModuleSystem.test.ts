@@ -15,7 +15,7 @@ import { releaseDeclarationOf } from '/_102034_/l1/server/layer_1_external/conne
 import { catalogOfDeclaration } from '/_102034_/l1/server/layer_1_external/connections/moduleSystemsIndex.js';
 import { connectionCatalogs } from '/_102034_/l1/server/layer_1_external/connections/connectionCatalogs.js';
 import { registerExternalHookRoutes } from '/_102034_/l1/server/layer_1_external/transport/http/externalHookHttp.js';
-import { distDefsReader } from '/_102034_/l1/workflow/assistantCatalogDefs.js';
+import { moduleFacts } from '/_102034_/l1/server/layer_2_controllers/moduleFacts.js';
 import { buildServeIndex, createConnectionServer } from '/_102034_/l1/workflow/connectionServe.js';
 
 const PROJECT = '900282';
@@ -48,15 +48,18 @@ const declaration = {
 before(() => {
   const dist = path.join(root, 'dist', 'local', `_${PROJECT}_`, 'l1', MODULE);
   mkdirSync(path.join(dist, 'layer_1_external', 'connections'), { recursive: true });
-  mkdirSync(path.join(dist, 'layer_2_application', 'requests'), { recursive: true });
+  mkdirSync(path.join(dist, 'layer_2_application', 'endpoints'), { recursive: true });
   writeFileSync(path.join(dist, 'layer_1_external', 'connections', `${SYSTEM}.js`), `export default ${JSON.stringify(declaration)};\n`);
-  writeFileSync(path.join(dist, 'layer_2_application', 'requests', 'telegram.defs.ts'), `export const definition = ${JSON.stringify({
-    data: { requests: [{ route: ROUTE, kind: 'cmd', serves: `${SYSTEM}.messageArrived` }] },
+  // The way a module that is not generated again says it: the route has no facts, the description of the module has.
+  writeFileSync(path.join(dist, 'layer_2_application', 'endpoints', 'telegram.js'), `export const routes = [{ key: '${ROUTE}', handler() {} }];\n`);
+  writeFileSync(path.join(dist, 'layer_1_external', 'moduleDescription.js'), `export const moduleDescription = ${JSON.stringify({
+    title: 'Telegram', systems: [SYSTEM], routes: { [ROUTE]: { serves: `${SYSTEM}.messageArrived` } },
   })};\n`);
+  writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
   writeFileSync(path.join(root, 'config.json'), JSON.stringify({
     defaultProjectId: PROJECT,
     projects: {
-      [PROJECT]: { root: '.', type: 'client' },
+      [PROJECT]: { root: '.', type: 'client', modules: [{ moduleId: MODULE, backendControllers: `_${PROJECT}_/l1/${MODULE}/layer_2_application/endpoints` }] },
       '102033': { root: '.', type: 'master frontend' },
       '102034': { root: '.', type: 'master backend' },
     },
@@ -80,7 +83,7 @@ function build(execMessage: (request: BffRequest) => Promise<{ response: BffResp
       const loaded = await releaseDeclarationOf({ projectId: PROJECT, moduleId, systemId: connectionId });
       return loaded ? catalogOfDeclaration(loaded) : undefined;
     },
-    index: () => buildServeIndex(distDefsReader(PROJECT), [MODULE]),
+    index: () => moduleFacts(PROJECT).then(buildServeIndex),
     execMessage,
     newContext: () => ({}) as never,
     log: () => undefined,

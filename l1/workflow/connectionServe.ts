@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { WORKFLOW_CM_ERROR_CODES } from '/_102034_/l1/workflow/messagesOccurrence.js';
 import type { BffRequest, BffResponse, RequestContext } from '/_102034_/l1/server/layer_2_controllers/contracts.js';
 import { mapBffResult, type AssistantOutcome } from '/_102034_/l1/workflow/assistantExec.js';
-import type { DefsReader } from '/_102034_/l1/workflow/assistantCatalogDefs.js';
+import type { ModuleFacts } from '/_102034_/l1/server/layer_2_controllers/moduleFacts.js';
 import type {
   ConnectionCatalog,
   ConnectionContext,
@@ -12,8 +12,8 @@ import type {
 
 /**
  * The operations of a connection that the module SERVES (the connections contract (conexoes.md) §2): the outside system calls
- * the module. Who answers an operation is the route of the release that carries the mark `serves: '<connectionId>.<operationId>'`
- * in its request def (the L1 generates it from the L4); the list is read from the defs of the release and kept per release.
+ * the module. Who answers an operation is the route of the release that carries the mark `serves: '<connectionId>.<operationId>'`;
+ * the list comes from `moduleFacts` (what the generated code exports, never a def: see the decision in `moduleFacts.ts`).
  * The route is run through the internal path, as the assistant's actions are, under the technical identity of the connection
  * (`connection:<connectionId>`), with the person only in the `context`; the authorization of the route is not skipped.
  * No module name lives here.
@@ -31,35 +31,23 @@ export interface ServeIndex {
 
 const MARK = /^[a-z][A-Za-z0-9]*\.[a-z][A-Za-z0-9]*$/;
 
-function isRec(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+/** What `moduleFacts` could not read is a line in `issues`, never silence. */
+function factsIssues(facts: ModuleFacts): string[] {
+  return facts.issues.map(({ moduleId, cause }) => `MODULE_FACTS: ${moduleId}: ${cause}`);
 }
 
-/** Reads the marks from the request defs of the modules of the release. A def that cannot be read is a line in `issues`, never silence. */
-export async function buildServeIndex(reader: DefsReader, moduleIds: readonly string[]): Promise<ServeIndex> {
+export function buildServeIndex(facts: ModuleFacts): ServeIndex {
   const byOperation = new Map<string, ServeRoute[]>();
-  const issues: string[] = [];
-  for (const moduleId of moduleIds) {
-    const folder = `l1/${moduleId}/layer_2_application/requests`;
-    for (const name of reader.list(folder)) {
-      let definition: unknown;
-      try {
-        definition = await reader.read(`${folder}/${name}`, 'definition');
-      } catch (error) {
-        issues.push(`DEF_UNREADABLE: ${folder}/${name}: ${error instanceof Error ? error.message : String(error)}`);
+  const issues = factsIssues(facts);
+  for (const { moduleId, routes } of facts.modules) {
+    for (const { key: route, serves } of routes) {
+      if (serves === undefined) continue;
+      const mark = typeof serves === 'string' ? serves : '';
+      if (!route || !MARK.test(mark)) {
+        issues.push(`SERVES_INVALID: ${route || moduleId}`);
         continue;
       }
-      const requests = isRec(definition) && isRec(definition.data) && Array.isArray(definition.data.requests) ? definition.data.requests : [];
-      for (const request of requests) {
-        if (!isRec(request) || request.serves === undefined) continue;
-        const route = typeof request.route === 'string' ? request.route : '';
-        const mark = typeof request.serves === 'string' ? request.serves : '';
-        if (!route || !MARK.test(mark)) {
-          issues.push(`SERVES_INVALID: ${route || `${folder}/${name}`}`);
-          continue;
-        }
-        byOperation.set(mark, [...(byOperation.get(mark) ?? []), { moduleId, route }]);
-      }
+      byOperation.set(mark, [...(byOperation.get(mark) ?? []), { moduleId, route }]);
     }
   }
   for (const [mark, routes] of byOperation) {
@@ -247,8 +235,8 @@ export function createConnectionServer(deps: ConnectionServerDeps): (input: Conn
 }
 
 /**
- * A route that RECEIVES a module event carries `consumes: '<module>.<eventId>'` in the same request def that
- * carries `serves`. Delivery (a later step) runs as `module:<publisher>` with the route's own authorize:
+ * A route that RECEIVES a module event carries `consumes: '<module>.<eventId>'`, next to
+ * `serves`. Delivery (a later step) runs as `module:<publisher>` with the route's own authorize:
  * `actorScope` and `verifiedAuthorities` are `${consumerModule}:${moduleEventTechnicalId(publisher)}`.
  */
 export interface ConsumesIndex {
@@ -257,30 +245,18 @@ export interface ConsumesIndex {
   issues: string[];
 }
 
-export async function buildConsumesIndex(reader: DefsReader, moduleIds: readonly string[]): Promise<ConsumesIndex> {
+export function buildConsumesIndex(facts: ModuleFacts): ConsumesIndex {
   const byMark = new Map<string, ServeRoute[]>();
-  const issues: string[] = [];
-  for (const moduleId of moduleIds) {
-    const folder = `l1/${moduleId}/layer_2_application/requests`;
-    for (const name of reader.list(folder)) {
-      let definition: unknown;
-      try {
-        definition = await reader.read(`${folder}/${name}`, 'definition');
-      } catch (error) {
-        issues.push(`DEF_UNREADABLE: ${folder}/${name}: ${error instanceof Error ? error.message : String(error)}`);
+  const issues = factsIssues(facts);
+  for (const { moduleId, routes } of facts.modules) {
+    for (const { key: route, consumes } of routes) {
+      if (consumes === undefined) continue;
+      const mark = typeof consumes === 'string' ? consumes : '';
+      if (!route || !MARK.test(mark)) {
+        issues.push(`CONSUMES_INVALID: ${route || moduleId}`);
         continue;
       }
-      const requests = isRec(definition) && isRec(definition.data) && Array.isArray(definition.data.requests) ? definition.data.requests : [];
-      for (const request of requests) {
-        if (!isRec(request) || request.consumes === undefined) continue;
-        const route = typeof request.route === 'string' ? request.route : '';
-        const mark = typeof request.consumes === 'string' ? request.consumes : '';
-        if (!route || !MARK.test(mark)) {
-          issues.push(`CONSUMES_INVALID: ${route || `${folder}/${name}`}`);
-          continue;
-        }
-        byMark.set(mark, [...(byMark.get(mark) ?? []), { moduleId, route }]);
-      }
+      byMark.set(mark, [...(byMark.get(mark) ?? []), { moduleId, route }]);
     }
   }
   for (const [mark, routes] of byMark) {

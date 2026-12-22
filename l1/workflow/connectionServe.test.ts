@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { BffRequest, BffResponse, RequestContext } from '/_102034_/l1/server/layer_2_controllers/contracts.js';
-import type { DefsReader } from '/_102034_/l1/workflow/assistantCatalogDefs.js';
+import type { ModuleFacts } from '/_102034_/l1/server/layer_2_controllers/moduleFacts.js';
 import { buildServeIndex, createConnectionServer, type ConnectionServerDeps, type ServeIndex } from '/_102034_/l1/workflow/connectionServe.js';
 import { exampleCatalog } from '/_102034_/testing/connections/connectionFixtures.js';
 import { createGeneratedRoute } from '/_102034_/testing/connections/generatedRoute.js';
@@ -15,25 +15,6 @@ import type { ConnectionCatalog, ConnectionContext } from '/_102034_/l2/shared/c
 
 const CTX = {} as RequestContext;
 const CONTEXT: ConnectionContext = { organizationId: 'org-1', actorUserId: 'cm-1' };
-
-type Files = Record<string, unknown>;
-
-function reader(files: Files): DefsReader {
-  return {
-    list: (folder) => Object.keys(files).filter((file) => file.startsWith(`${folder}/`)).map((file) => file.slice(folder.length + 1)).sort(),
-    folders: () => [],
-    async read(file) {
-      const value = files[file];
-      if (value instanceof Error) throw value;
-      return value;
-    },
-    json: () => undefined,
-    text: () => undefined,
-  };
-}
-
-const defs = (requests: unknown[]): { data: { requests: unknown[] } } => ({ data: { requests } });
-const REQ = 'layer_2_application/requests';
 
 function index(entries: Record<string, Array<{ moduleId: string; route: string }>>): ServeIndex {
   return { byOperation: new Map(Object.entries(entries)), issues: [] };
@@ -63,21 +44,20 @@ function harness(over: Partial<ConnectionServerDeps> & { served?: ServeIndex; an
 const call = (operationId = 'describe', context: ConnectionContext = CONTEXT, extra: Record<string, unknown> = {}) =>
   ({ connectionId: 'cm', operationId, input: { agentId: 'nora' }, context, ...extra });
 
-test('the marks come from the request defs of the modules of the release, and a duplicate or a def that cannot be read is said, never silent', async () => {
-  const built = await buildServeIndex(reader({
-    [`l1/modA/${REQ}/agents.defs.js`]: defs([
-      { route: 'modA.agents.describe', serves: 'cm.describe' },
-      { route: 'modA.agents.list', kind: 'qry' },
-      { route: 'modA.agents.bad', serves: 'not a mark' },
-    ]),
-    [`l1/modB/${REQ}/other.defs.js`]: defs([{ route: 'modB.other.describe', serves: 'cm.describe' }, { route: 'modB.other.record', serves: 'cm.record' }]),
-    [`l1/modC/${REQ}/broken.defs.js`]: new Error('old shape'),
-  }), ['modA', 'modB', 'modC']);
+test('the marks come from the routes of the modules of the release, and a duplicate or a module that cannot be read is said, never silent', () => {
+  const facts: ModuleFacts = {
+    modules: [
+      { moduleId: 'modA', routes: [{ key: 'modA.agents.describe', serves: 'cm.describe' }, { key: 'modA.agents.list' }, { key: 'modA.agents.bad', serves: 'not a mark' }] },
+      { moduleId: 'modB', routes: [{ key: 'modB.other.describe', serves: 'cm.describe' }, { key: 'modB.other.record', serves: 'cm.record' }] },
+    ],
+    issues: [{ moduleId: 'modC', cause: 'controller broken.js could not be loaded: old shape' }],
+  };
+  const built = buildServeIndex(facts);
   assert.deepEqual(built.byOperation.get('cm.record'), [{ moduleId: 'modB', route: 'modB.other.record' }]);
   assert.equal(built.byOperation.get('cm.describe')?.length, 2);
   assert.ok(built.issues.some((issue) => issue.startsWith('SERVES_DUPLICATE: cm.describe')));
   assert.ok(built.issues.includes('SERVES_INVALID: modA.agents.bad'));
-  assert.ok(built.issues.some((issue) => issue.startsWith('DEF_UNREADABLE: l1/modC/')));
+  assert.ok(built.issues.includes('MODULE_FACTS: modC: controller broken.js could not be loaded: old shape'));
   assert.equal(built.byOperation.has('not a mark'), false);
 });
 

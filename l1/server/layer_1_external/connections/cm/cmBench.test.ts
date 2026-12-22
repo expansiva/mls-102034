@@ -40,8 +40,8 @@ export const routes = [
   },
 ];
 `);
-  write(`l1/${MODULE}/layer_2_application/requests/cm.defs.ts`, `
-export const definition = ${JSON.stringify({ data: { requests: [{ route: `${MODULE}.cm.sendChannelMessage`, kind: 'cmd', serves: 'cm.sendChannelMessage' }] } })};
+  write(`l1/${MODULE}/layer_1_external/moduleDescription.ts`, `
+export const moduleDescription = ${JSON.stringify({ title: 'Channel', routes: { [`${MODULE}.cm.sendChannelMessage`]: { serves: 'cm.sendChannelMessage' } } })};
 `);
   write(`l1/${MODULE}/layer_1_external/adapters/persistence/registerRepositories.ts`, 'export {};\n');
 });

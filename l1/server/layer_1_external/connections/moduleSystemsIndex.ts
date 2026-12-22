@@ -2,8 +2,11 @@
 /**
  * Which module of the active release declared each outside system.
  * A new release is a new process, so the map is cached for the life of this one.
+ * What a module declares comes from `moduleFacts`, never from a def: see the decision in `moduleFacts.ts`.
  */
-import { distDefsReader } from '/_102034_/l1/workflow/assistantCatalogDefs.js';
+import { existsSync } from 'node:fs';
+import { resolveProjectDistPath, resolveProjectModuleImportUrl } from '/_102034_/l1/server/layer_1_external/config/projectConfig.js';
+import { moduleFacts, type ModuleFactsEntry } from '/_102034_/l1/server/layer_2_controllers/moduleFacts.js';
 import { connectionCatalogs } from '/_102034_/l1/server/layer_1_external/connections/connectionCatalogs.js';
 import { externalSystemDeclarationFile, type ExternalSystemDeclaration } from '/_102034_/l2/shared/contracts/connections/externalSystem.js';
 import type { ConnectionCatalog, ConnectionOperation } from '/_102034_/l2/shared/contracts/connections/types.js';
@@ -16,20 +19,12 @@ function warn(message: string): void {
   console.warn(`[external] ${message}`);
 }
 
-function systemIdsOf(loaded: unknown): string[] {
-  if (typeof loaded !== 'object' || loaded === null || Array.isArray(loaded)) return [];
-  const list = (loaded as { externalSystems?: unknown }).externalSystems;
-  if (!Array.isArray(list)) return [];
-  const ids: string[] = [];
-  for (const item of list) {
-    if (typeof item !== 'object' || item === null || Array.isArray(item)) continue;
-    const id = (item as { id?: unknown }).id;
-    if (typeof id === 'string') ids.push(id);
-  }
-  return ids;
+function systemIdsOf(module: ModuleFactsEntry): string[] {
+  const list: unknown = module.moduleDescription?.systems;
+  return Array.isArray(list) ? list.filter((id): id is string => typeof id === 'string') : [];
 }
 
-/** `systemId` → module that declared it. Problems are logged and left out; a missing defs file is skipped. */
+/** `systemId` → module that declared it. Problems are logged and left out; a module that declares none is skipped. */
 export function moduleSystemsIndex(projectId: string): Promise<Map<string, string>> {
   // The promise is cached, not the map: a second caller that arrives while the first is still reading must wait for the
   // whole index, not see it half built.
@@ -47,15 +42,13 @@ async function buildIndex(projectId: string): Promise<Map<string, string>> {
     return index;
   }
 
-  const reader = distDefsReader(projectId);
-  let moduleIds: string[];
+  let modules: readonly ModuleFactsEntry[];
   try {
-    const names = reader.folders('l4');
-    if (names.length === 0) {
-      warn(`no L4 defs for project ${projectId}`);
+    modules = (await moduleFacts(projectId)).modules;
+    if (modules.length === 0) {
+      warn(`no modules for project ${projectId}`);
       return index;
     }
-    moduleIds = names.filter((name) => SAFE_NAME.test(name));
   } catch (error) {
     const message = error instanceof Error ? error.message : 'unreadable';
     warn(`systems index unreadable: ${message}`);
@@ -65,18 +58,11 @@ async function buildIndex(projectId: string): Promise<Map<string, string>> {
   const owner = new Map<string, string>();
   const dropped = new Set<string>();
 
-  for (const moduleId of moduleIds) {
-    let loaded: unknown;
-    try {
-      loaded = await reader.read(`l4/${moduleId}/integration.defs.js`, 'default');
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'unreadable';
-      warn(`integration defs unreadable: ${message}`);
-      continue;
-    }
-    if (loaded === undefined) continue;
+  for (const module of modules) {
+    const { moduleId } = module;
+    if (!SAFE_NAME.test(moduleId)) continue;
 
-    for (const systemId of systemIdsOf(loaded)) {
+    for (const systemId of systemIdsOf(module)) {
       if (!SAFE_NAME.test(systemId)) {
         warn('system id refused: not a plain id');
         continue;
@@ -87,9 +73,12 @@ async function buildIndex(projectId: string): Promise<Map<string, string>> {
         continue;
       }
       const relative = externalSystemDeclarationFile(moduleId, systemId).replace(/\.ts$/u, '.js');
+      const file = `_${projectId}_/${relative}`;
       let declaration: unknown;
       try {
-        declaration = await reader.read(relative, 'default');
+        if (existsSync(resolveProjectDistPath(file))) {
+          declaration = (await import(resolveProjectModuleImportUrl(file)) as { default?: unknown }).default;
+        }
       } catch (error) {
         const message = error instanceof Error ? error.message : 'unreadable';
         warn(`declaration unreadable ${systemId}: ${message}`);

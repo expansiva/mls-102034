@@ -7,8 +7,7 @@
 import type { RequestContext } from '/_102034_/l1/server/layer_2_controllers/contracts.js';
 import type { IModuleDataRuntime } from '/_102034_/l1/server/layer_1_external/data/moduleDataRuntime.js';
 import { execMessage } from '/_102034_/l1/server/layer_1_external/transport/message/execMessage.js';
-import { readProjectsConfig } from '/_102034_/l1/server/layer_1_external/config/projectConfig.js';
-import { distDefsReader } from '/_102034_/l1/workflow/assistantCatalogDefs.js';
+import { moduleFacts } from '/_102034_/l1/server/layer_2_controllers/moduleFacts.js';
 import {
   findConsumesRoute,
   moduleEventTechnicalId,
@@ -144,8 +143,7 @@ export function createReleaseConsumesLookup(): DeliverModuleEventsDeps['findRout
   return async (projectId, consumerModule, mark) => {
     let pending = cache.get(projectId);
     if (!pending) {
-      const modules = (readProjectsConfig().projects[projectId]?.modules ?? []).map((entry) => entry.moduleId);
-      pending = buildConsumesIndex(distDefsReader(projectId), modules);
+      pending = moduleFacts(projectId).then(buildConsumesIndex);
       cache.set(projectId, pending);
     }
     return findConsumesRoute(await pending, consumerModule, mark);

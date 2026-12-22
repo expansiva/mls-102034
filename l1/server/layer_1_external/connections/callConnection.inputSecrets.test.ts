@@ -40,12 +40,14 @@ before(() => {
   writeFileSync(path.join(root, 'config.json'), JSON.stringify({
     defaultProjectId: PROJECT,
     projects: {
-      [PROJECT]: { root: '.', type: 'client' },
+      [PROJECT]: { root: '.', type: 'client', modules: [{ moduleId: OWNER, backendControllers: `_${PROJECT}_/l1/${OWNER}/layer_2_application/endpoints` }] },
       '102033': { root: '.', type: 'master frontend' },
       '102034': { root: '.', type: 'master backend' },
     },
   }));
-  writeText(`l4/${OWNER}/integration.defs.js`, `export default ${JSON.stringify({ externalSystems: [{ id: 'botSystem', title: 'Bot', description: 'Bot.', settings: [], operations: [] }] })};\n`);
+  writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
+  writeText(`l1/${OWNER}/layer_2_application/endpoints/none.js`, 'export const routes = [];\n');
+  writeText(`l1/${OWNER}/layer_1_external/moduleDescription.js`, `export const moduleDescription = ${JSON.stringify({ title: 'Owner', systems: ['botSystem'] })};\n`);
   writeText(`l1/${OWNER}/layer_1_external/connections/botSystem.js`, `export default ${JSON.stringify({
     schemaVersion: 'external-system-v1',
     systemId: 'botSystem',

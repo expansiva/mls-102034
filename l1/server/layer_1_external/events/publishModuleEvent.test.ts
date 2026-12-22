@@ -4,7 +4,6 @@ import { describe, it } from 'node:test';
 import { createMemoryDataRuntime } from '/_102034_/l1/mdm/layer_1_external/data/memory/MdmDataRuntimeMemory.js';
 import { createRequestContext } from '/_102034_/l1/server/layer_2_controllers/execBff.js';
 import type { RequestContext, RequestSessionContext } from '/_102034_/l1/server/layer_2_controllers/contracts.js';
-import type { DefsReader } from '/_102034_/l1/workflow/assistantCatalogDefs.js';
 import { buildConsumesIndex, findConsumesRoute } from '/_102034_/l1/workflow/connectionServe.js';
 import type { IModuleDataRuntime, ITableRepository } from '/_102034_/l1/server/layer_1_external/data/moduleDataRuntime.js';
 import {
@@ -102,17 +101,10 @@ describe('publishModuleEvent', () => {
       route: 'readerModule.inbox.take',
       consumes: 'sourceModule.happened',
     });
-    const files = new Map<string, unknown>([
-      [`l1/${fake.moduleId}/layer_2_application/requests/inbox.defs.js`, { data: { requests: [fake.request] } }],
-    ]);
-    const reader: DefsReader = {
-      list: (folder) => [...files.keys()].filter((file) => file.startsWith(`${folder}/`)).map((file) => file.slice(folder.length + 1)).sort(),
-      folders: () => [],
-      read: async (file) => files.get(file),
-      json: () => undefined,
-      text: () => undefined,
-    };
-    const index = await buildConsumesIndex(reader, [fake.moduleId]);
+    const index = buildConsumesIndex({
+      modules: [{ moduleId: fake.moduleId, routes: [{ key: fake.request.route, consumes: fake.request.consumes }] }],
+      issues: [],
+    });
     assert.deepEqual(index.issues, []);
     assert.deepEqual(findConsumesRoute(index, fake.moduleId, fake.request.consumes), {
       moduleId: 'readerModule',

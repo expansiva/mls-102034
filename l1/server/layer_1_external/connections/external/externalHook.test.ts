@@ -14,7 +14,6 @@ import { releaseDeclarationOf } from '/_102034_/l1/server/layer_1_external/conne
 import type { ExternalSystemDeclaration } from '/_102034_/l2/shared/contracts/connections/externalSystem.js';
 import { clientAddress, registerExternalHookRoutes } from '/_102034_/l1/server/layer_1_external/transport/http/externalHookHttp.js';
 import { buildServeIndex, createConnectionServer } from '/_102034_/l1/workflow/connectionServe.js';
-import type { DefsReader } from '/_102034_/l1/workflow/assistantCatalogDefs.js';
 
 const PROJECT = '900262';
 const MODULE = 'exampleModule';
@@ -71,11 +70,6 @@ function sign(body: Buffer): string {
 before(() => {
   mkdirSync(dist, { recursive: true });
   writeFileSync(path.join(dist, `${SYSTEM}.js`), `export default ${JSON.stringify(declaration)};\n`);
-  const defsDir = path.join(root, 'dist', 'local', `_${PROJECT}_`, 'l1', MODULE, 'layer_2_application', 'requests');
-  mkdirSync(defsDir, { recursive: true });
-  writeFileSync(path.join(defsDir, 'receive.defs.js'), `export default ${JSON.stringify({
-    data: { requests: [{ route: `${MODULE}.receive.accept`, serves: `${SYSTEM}.receive` }] },
-  })};\n`);
   writeFileSync(path.join(root, 'config.json'), JSON.stringify({
     defaultProjectId: PROJECT,
     projects: {
@@ -120,20 +114,12 @@ describe('external hook', () => {
     const delivered: string[] = [];
     const targets: Array<string | undefined> = [];
     const projects: string[] = [];
-    const reader: DefsReader = {
-      list: () => ['receive.defs.js'],
-      folders: () => [],
-      async read() {
-        return {
-          data: { requests: [{ route: `${MODULE}.receive.accept`, serves: `${SYSTEM}.receive` }] },
-        };
-      },
-      json: () => undefined,
-      text: () => undefined,
-    };
     const serve = createConnectionServer({
       catalogOf: async (id) => (id === SYSTEM ? catalogOf(loaded) : undefined),
-      index: () => buildServeIndex(reader, [MODULE]),
+      index: async () => buildServeIndex({
+        modules: [{ moduleId: MODULE, routes: [{ key: `${MODULE}.receive.accept`, serves: `${SYSTEM}.receive` }] }],
+        issues: [],
+      }),
       execMessage: async (request) => {
         delivered.push(String(request.meta?.userId));
         return { response: { ok: true, data: { accepted: true } } as BffResponse, statusCode: 200 };

@@ -77,21 +77,15 @@ before(() => {
   writeFileSync(path.join(root, 'config.json'), JSON.stringify({
     defaultProjectId: PROJECT,
     projects: {
-      [PROJECT]: { root: '.', type: 'client' },
-      [E2E]: { root: '.', type: 'client' },
+      [PROJECT]: { root: '.', type: 'client', modules: [CALLER, OWNER].map((moduleId) => ({ moduleId, backendControllers: `_${PROJECT}_/l1/${moduleId}/layer_2_application/endpoints` })) },
+      [E2E]: { root: '.', type: 'lib', modules: [{ moduleId: OWNER, backendControllers: `_${E2E}_/l1/${OWNER}/layer_2_application/endpoints` }] },
       '102033': { root: '.', type: 'master frontend' },
       '102034': { root: '.', type: 'master backend' },
     },
   }));
-  writeJs(PROJECT, `l4/${CALLER}/integration.defs.js`, { externalSystems: [] });
-  writeJs(PROJECT, `l4/${OWNER}/integration.defs.js`, {
-    externalSystems: [
-      { id: 'siblingSystem', title: 'Sibling', description: 'Owned next door.', settings: [], operations: [] },
-      { id: 'throwSystem', title: 'Throw', description: 'Adapter throws.', settings: [], operations: [] },
-      { id: 'hangSystem', title: 'Hang', description: 'Adapter never answers.', settings: [], operations: [] },
-      { id: 'lackSystem', title: 'Lack', description: 'Adapter hands back what the send answered.', settings: [], operations: [] },
-    ],
-  });
+  writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
+  for (const moduleId of [CALLER, OWNER]) writeText(PROJECT, `l1/${moduleId}/layer_2_application/endpoints/none.js`, 'export const routes = [];\n');
+  writeText(PROJECT, `l1/${OWNER}/layer_1_external/moduleDescription.js`, `export const moduleDescription = ${JSON.stringify({ title: 'Owner', systems: ['siblingSystem', 'throwSystem', 'hangSystem', 'lackSystem'] })};\n`);
   writeJs(PROJECT, `l1/${OWNER}/layer_1_external/connections/siblingSystem.js`, declaration('siblingSystem', [ping, receive], [{ id: 'account', secret: false }, { id: 'signingKey', secret: true }]));
   writeJs(PROJECT, `l1/${OWNER}/layer_1_external/connections/throwSystem.js`, declaration('throwSystem', [boom]));
   writeText(PROJECT, `l1/${OWNER}/layer_1_external/connections/siblingSystemAdapter.js`, `
@@ -391,9 +385,8 @@ describe('end to end with the example adapter and a local https server', () => {
           : operation
       )),
     };
-    writeJs(E2E, `l4/${OWNER}/integration.defs.js`, {
-      externalSystems: [{ id: exampleExternalSystem.systemId, title: 'Example', description: 'Example.', settings: [], operations: [] }],
-    });
+    writeText(E2E, `l1/${OWNER}/layer_2_application/endpoints/none.js`, 'export const routes = [];\n');
+    writeText(E2E, `l1/${OWNER}/layer_1_external/moduleDescription.js`, `export const moduleDescription = ${JSON.stringify({ title: 'Owner', systems: [exampleExternalSystem.systemId] })};\n`);
     writeJs(E2E, `l1/${OWNER}/layer_1_external/connections/${exampleExternalSystem.systemId}.js`, declared);
     // The release ships JavaScript. This is exampleExternalAdapter (lookup and notify); a .ts re-export does not load.
     assert.equal(typeof exampleExternalAdapter.lookup, 'function');

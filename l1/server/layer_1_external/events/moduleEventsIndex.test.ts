@@ -6,178 +6,154 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { moduleEventsIndex } from '/_102034_/l1/server/layer_1_external/events/moduleEventsIndex.js';
 import { moduleEventRefText } from '/_102034_/l1/server/layer_1_external/events/types.js';
+import { resetProjectsConfigCache } from '/_102034_/l1/server/layer_1_external/config/projectConfig.js';
 
 const root = mkdtempSync(path.join(tmpdir(), 'module-events-'));
+const platform = {
+  '102033': { root: '.', type: 'master frontend' },
+  '102034': { root: '.', type: 'master backend' },
+};
 let previousCwd = '';
 
-function distOf(projectId: string): string {
-  return path.join(root, 'dist', 'local', `_${projectId}_`);
+interface FakeModule {
+  publishes?: ReadonlyArray<{ eventId: string; to?: string }>;
+  /** Route key to the `consumes` mark it carries. */
+  consumes?: Record<string, string>;
 }
 
-function writeJs(projectId: string, relative: string, body: unknown): void {
-  const file = path.join(distOf(projectId), relative);
+function write(file: string, body: string): void {
   mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, `export default ${JSON.stringify(body)};\n`);
+  writeFileSync(file, body);
 }
 
-function writeSource(projectId: string, moduleId: string, body: { outbound: unknown[] }): void {
-  const file = path.join(root, `mls-${projectId}`, 'l4', moduleId, 'integration.defs.js');
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, `export default ${JSON.stringify(body)};\n`);
+/** Registers a project. `withoutCode` are modules of the release that have no backend. */
+function setup(projectId: string, modules: Record<string, FakeModule>, withoutCode: readonly string[] = []): void {
+  // A workspace has exactly one client.
+  const client = {
+    root: '.',
+    type: 'client',
+    modules: [
+      ...Object.keys(modules).map((moduleId) => ({ moduleId, backendControllers: `_${projectId}_/l1/${moduleId}/layer_2_application/endpoints` })),
+      ...withoutCode.map((moduleId) => ({ moduleId })),
+    ],
+  };
+  writeFileSync(path.join(root, 'config.json'), JSON.stringify({ defaultProjectId: projectId, projects: { ...platform, [projectId]: client } }));
+  resetProjectsConfigCache();
+  for (const [moduleId, { publishes, consumes }] of Object.entries(modules)) {
+    const folder = path.join(root, 'dist', 'local', `_${projectId}_`, 'l1', moduleId);
+    const routes = Object.entries(consumes ?? {}).map(([key, mark]) => ({ key: `${moduleId}.${key}`, consumes: mark }));
+    write(path.join(folder, 'layer_2_application', 'endpoints', 'routes.js'),
+      `export const routes = ${JSON.stringify(routes)}.map((route) => ({ ...route, handler() { return undefined; } }));\n`);
+    write(path.join(folder, 'layer_1_external', 'moduleDescription.js'),
+      `export const moduleDescription = ${JSON.stringify({ title: moduleId, ...(publishes ? { publishes } : {}) })};\n`);
+  }
 }
 
-function writeIntegration(
-  projectId: string,
-  moduleId: string,
-  body: { inbound?: unknown[]; outbound?: unknown[] },
-): void {
-  writeJs(projectId, `l4/${moduleId}/integration.defs.js`, body);
-}
-
-function captureWarn(run: () => Promise<void>): Promise<string[]> {
+async function captureWarn(run: () => Promise<void>): Promise<string[]> {
   const lines: string[] = [];
   const warn = console.warn;
   console.warn = (...args: unknown[]) => {
     lines.push(args.map(String).join(' '));
   };
-  return run().finally(() => {
+  try {
+    await run();
+  } finally {
     console.warn = warn;
-  }).then(() => lines);
+  }
+  return lines;
 }
 
 before(() => {
-  writeFileSync(path.join(root, 'config.json'), JSON.stringify({
-    defaultProjectId: '900271',
-    projects: {
-      '900271': { root: '.', type: 'client' },
-      '900272': { root: '.', type: 'client' },
-      '900273': { root: '.', type: 'client' },
-      '900274': { root: '.', type: 'client' },
-      '900275': { root: '.', type: 'client' },
-      '900276': { root: '.', type: 'client' },
-      '900277': { root: '.', type: 'client' },
-      '102033': { root: '.', type: 'master frontend' },
-      '102034': { root: '.', type: 'master backend' },
-    },
-  }));
+  writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
   previousCwd = process.cwd();
   process.chdir(root);
 });
 
 after(() => {
   process.chdir(previousCwd);
+  resetProjectsConfigCache();
   rmSync(root, { recursive: true, force: true });
 });
 
+const closed = moduleEventRefText({ module: 'publisherModule', eventId: 'closed' });
+
 describe('moduleEventsIndex', () => {
-  it('maps one publisher and two subscribers', async () => {
-    const eventId = 'closed';
-    writeIntegration('900271', 'publisherModule', {
-      outbound: [{ id: eventId, kind: 'event', to: 'any', on: 'Record.create', description: '', entityRefs: [] }],
+  it('maps one publisher and two subscribers, each queued once', async () => {
+    setup('900271', {
+      publisherModule: { publishes: [{ eventId: 'closed' }] },
+      secondSubscriber: { consumes: { 'inbox.take': closed } },
+      firstSubscriber: { consumes: { 'inbox.take': closed, 'inbox.again': closed } },
     });
-    writeIntegration('900271', 'firstSubscriber', {
-      inbound: [{ id: 'heard', kind: 'event', from: 'publisherModule', event: eventId, writes: ['Record'], effect: 'create', description: '', entityRefs: [] }],
-    });
-    writeIntegration('900271', 'secondSubscriber', {
-      inbound: [{ id: 'heardToo', kind: 'event', from: 'publisherModule', event: eventId, writes: ['Record'], effect: 'create', description: '', entityRefs: [] }],
-    });
-    const ref = moduleEventRefText({ module: 'publisherModule', eventId });
     const lines = await captureWarn(async () => {
       const index = await moduleEventsIndex('900271');
-      assert.deepEqual(index.publishes.get(ref), { to: 'any' });
-      assert.deepEqual(index.consumers.get(ref), ['firstSubscriber', 'secondSubscriber']);
+      assert.deepEqual(index.publishes.get(closed), { to: 'any' });
+      assert.deepEqual(index.consumers.get(closed), ['firstSubscriber', 'secondSubscriber']);
     });
-    assert.equal(lines.length, 0);
+    assert.deepEqual(lines, []);
   });
 
-  it('logs a subscriber of an event nobody publishes', async () => {
-    writeIntegration('900272', 'lonelyModule', {
-      inbound: [{ id: 'heard', kind: 'event', from: 'missingModule', event: 'closed', writes: ['Record'], effect: 'create', description: '', entityRefs: [] }],
-    });
+  it('logs a subscriber of an event nobody publishes, and says nothing of the events of the organization', async () => {
+    setup('900272', { lonelyModule: { consumes: { 'inbox.take': 'missingModule.closed', 'inbox.org': 'organization.closed' } } });
     const lines = await captureWarn(async () => {
       const index = await moduleEventsIndex('900272');
       assert.equal(index.publishes.size, 0);
       assert.equal(index.consumers.size, 0);
     });
-    assert.equal(lines.some((line) => line.includes('nobody publishes') && line.includes('missingModule.closed')), true);
+    assert.deepEqual(lines, ['[events] event subscriber refused: nobody publishes (missingModule.closed)']);
   });
 
-  it('to a sibling keeps only that subscriber; any keeps every declared subscriber', async () => {
-    writeIntegration('900273', 'publisherModule', {
-      outbound: [{ id: 'closed', kind: 'event', to: 'chosenModule', on: 'Record.create', description: '', entityRefs: [] }],
-    });
-    writeIntegration('900273', 'chosenModule', {
-      inbound: [{ id: 'heard', kind: 'event', from: 'publisherModule', event: 'closed', writes: ['Record'], effect: 'create', description: '', entityRefs: [] }],
-    });
-    writeIntegration('900273', 'otherModule', {
-      inbound: [{ id: 'heardToo', kind: 'event', from: 'publisherModule', event: 'closed', writes: ['Record'], effect: 'create', description: '', entityRefs: [] }],
-    });
-    const limited = moduleEventRefText({ module: 'publisherModule', eventId: 'closed' });
+  it('to a sibling keeps only that subscriber; to a module without a backend it is published and nobody is queued', async () => {
+    setup('900273', {
+      publisherModule: { publishes: [{ eventId: 'closed', to: 'chosenModule' }, { eventId: 'seen', to: 'screenOnly' }] },
+      chosenModule: { consumes: { 'inbox.take': closed } },
+      otherModule: { consumes: { 'inbox.take': closed } },
+    }, ['screenOnly']);
+    const seen = moduleEventRefText({ module: 'publisherModule', eventId: 'seen' });
     const lines = await captureWarn(async () => {
       const index = await moduleEventsIndex('900273');
-      assert.deepEqual(index.publishes.get(limited), { to: 'chosenModule' });
-      assert.deepEqual(index.consumers.get(limited), ['chosenModule']);
+      assert.deepEqual(index.publishes.get(closed), { to: 'chosenModule' });
+      assert.deepEqual(index.consumers.get(closed), ['chosenModule']);
+      assert.deepEqual(index.publishes.get(seen), { to: 'screenOnly' });
+      assert.deepEqual(index.consumers.get(seen), []);
     });
-    assert.equal(lines.length, 0);
-
-    writeIntegration('900274', 'publisherModule', {
-      outbound: [{ id: 'closed', kind: 'event', to: 'any', on: 'Record.create', description: '', entityRefs: [] }],
-    });
-    writeIntegration('900274', 'chosenModule', {
-      inbound: [{ id: 'heard', kind: 'event', from: 'publisherModule', event: 'closed', writes: ['Record'], effect: 'create', description: '', entityRefs: [] }],
-    });
-    writeIntegration('900274', 'otherModule', {
-      inbound: [{ id: 'heardToo', kind: 'event', from: 'publisherModule', event: 'closed', writes: ['Record'], effect: 'create', description: '', entityRefs: [] }],
-    });
-    const open = moduleEventRefText({ module: 'publisherModule', eventId: 'closed' });
-    const openLines = await captureWarn(async () => {
-      const index = await moduleEventsIndex('900274');
-      assert.deepEqual(index.publishes.get(open), { to: 'any' });
-      assert.deepEqual(index.consumers.get(open), ['chosenModule', 'otherModule']);
-    });
-    assert.equal(openLines.length, 0);
+    assert.deepEqual(lines, []);
   });
 
   it('two modules with the same event id stay distinct by identity', async () => {
-    writeIntegration('900275', 'firstModule', {
-      outbound: [{ id: 'closed', kind: 'event', to: 'any', on: 'Record.create', description: '', entityRefs: [] }],
-    });
-    writeIntegration('900275', 'secondModule', {
-      outbound: [{ id: 'closed', kind: 'event', to: 'any', on: 'Record.create', description: '', entityRefs: [] }],
-    });
-    const first = moduleEventRefText({ module: 'firstModule', eventId: 'closed' });
-    const second = moduleEventRefText({ module: 'secondModule', eventId: 'closed' });
+    setup('900275', { firstModule: { publishes: [{ eventId: 'closed' }] }, secondModule: { publishes: [{ eventId: 'closed' }] } });
     const lines = await captureWarn(async () => {
       const index = await moduleEventsIndex('900275');
-      assert.equal(index.publishes.has(first), true);
-      assert.equal(index.publishes.has(second), true);
+      assert.equal(index.publishes.has('firstModule.closed'), true);
+      assert.equal(index.publishes.has('secondModule.closed'), true);
       assert.equal(index.publishes.size, 2);
     });
-    assert.equal(lines.length, 0);
+    assert.deepEqual(lines, []);
   });
 
-  it('reads the publishing module from source in a draft and warns when the draft is off', async () => {
-    const eventId = 'closed';
-    const body = { outbound: [{ id: eventId, kind: 'event', to: 'any', on: 'Record.create', description: '', entityRefs: [] }] };
-    writeSource('900276', 'publisherModule', body);
-    writeSource('900277', 'publisherModule', body);
-    const ref = moduleEventRefText({ module: 'publisherModule', eventId });
-    const previous = process.env.COLLAB_DRAFT;
-    process.env.COLLAB_DRAFT = 'x';
-    try {
-      const draftLines = await captureWarn(async () => {
-        const index = await moduleEventsIndex('900276');
-        assert.equal(index.publishes.has(ref), true);
-      });
-      assert.equal(draftLines.some((line) => line.includes('no L4 defs')), false);
-    } finally {
-      if (previous === undefined) delete process.env.COLLAB_DRAFT;
-      else process.env.COLLAB_DRAFT = previous;
-    }
+  it('refuses a destination that is not a sibling, an id that is not plain and an id published twice', async () => {
+    setup('900276', {
+      publisherModule: {
+        publishes: [{ eventId: 'lost', to: 'nowhere' }, { eventId: 'self', to: 'publisherModule' }, { eventId: 'not.plain' }, { eventId: 'twice' }, { eventId: 'twice' }],
+      },
+    });
+    const lines = await captureWarn(async () => {
+      const index = await moduleEventsIndex('900276');
+      assert.equal(index.publishes.size, 0);
+    });
+    assert.deepEqual(lines, [
+      '[events] event destination refused: not a sibling (publisherModule.lost)',
+      '[events] event destination refused: not a sibling (publisherModule.self)',
+      '[events] event id refused: not a plain id',
+      '[events] event id refused: published twice (publisherModule.twice)',
+    ]);
+  });
+
+  it('warns a project with no module', async () => {
+    setup('900277', {});
     const lines = await captureWarn(async () => {
       const index = await moduleEventsIndex('900277');
       assert.equal(index.publishes.size, 0);
     });
-    assert.equal(lines.some((line) => line === '[events] no L4 defs for project 900277'), true);
+    assert.deepEqual(lines, ['[events] no modules for project 900277']);
   });
 });

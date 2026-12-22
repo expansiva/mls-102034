@@ -17,6 +17,7 @@ import {
 import { createMessagesWorkflowIdentities } from '/_102034_/l1/workflow/messagesIdentities.js';
 import { releaseDeclarationOf } from '/_102034_/l1/server/layer_1_external/connections/external/productionExternalSender.js';
 import { catalogOfDeclaration } from '/_102034_/l1/server/layer_1_external/connections/moduleSystemsIndex.js';
+import { moduleFacts } from '/_102034_/l1/server/layer_2_controllers/moduleFacts.js';
 import { getRunningRelease } from '/_102034_/l1/server/layer_1_external/cbe/cbeRelease.js';
 import { lookupLoginEmail } from '/_102034_/l1/mdm/layer_3_usecases/identityUsecases.js';
 import { putMdmKv, reserveMdmKv } from '/_102034_/l1/mdm/layer_3_usecases/kvUsecases.js';
@@ -127,11 +128,11 @@ export function createAssistantRunners(projectId: string): AssistantRunners {
   const withAlpha = (meta: Parameters<typeof withAlphaAuthorities>[0], moduleId: string, project: string, controllersDir: string | undefined) =>
     withAlphaAuthorities(meta, moduleId, project, controllersDir);
   const newContext = (): RequestContext => createAssistantContext(projectId);
-  // The routes that serve an operation, read from the defs of the release and kept per release (none outside a release).
+  // The routes that serve an operation, as the modules of the release say them, kept per release (none outside a release).
   let served: { releaseId: string; index: Promise<ServeIndex> } | undefined;
   const serveIndex = (): Promise<ServeIndex> => {
     const releaseId = getRunningRelease()?.id ?? null;
-    const build = (): Promise<ServeIndex> => buildServeIndex(distDefsReader(projectId), assistantExecModules(projectId).map((entry) => entry.moduleId));
+    const build = (): Promise<ServeIndex> => moduleFacts(projectId).then(buildServeIndex);
     if (releaseId === null) return build();
     if (!served || served.releaseId !== releaseId) served = { releaseId, index: build() };
     return served.index;
