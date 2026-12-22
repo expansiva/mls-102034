@@ -20,7 +20,7 @@ export interface DefsReader {
   folders(folder: string): string[];
   /**
    * One export (`definition`, or `default` for L4) of a dist file; `undefined` when the file is absent; throws when it cannot be read.
-   * A def under `l1/` is never imported: it is read as text, see `parseL1Definition`.
+   * A `.defs.ts` under `l1/` is never imported: it is read as text, see `parseL1Definition`.
    */
   read(file: string, exportName: 'definition' | 'default'): Promise<unknown | undefined>;
   /** A JSON file of the dist; `undefined` when absent. */
@@ -96,7 +96,7 @@ export function parseL1Definition(text: string): unknown {
   throw new Error('the object of `definition` is not closed');
 }
 
-/** L1 defs are read as text; the L2 and L4 defs are the compiled `.js`. */
+/** L1 defs are read as text; every other file (L2 and L4 defs, and the L1 `.js` that is not a def) is the compiled one. */
 function isL1(file: string): boolean {
   return file.startsWith('l1/');
 }
@@ -123,7 +123,7 @@ export function distDefsReader(projectId: string): DefsReader {
     async read(file, exportName) {
       const path = distPath(file);
       if (!existsSync(path)) return undefined;
-      if (isL1(file)) return parseL1Definition(readFileSync(path, 'utf8'));
+      if (isL1(file) && file.endsWith('.defs.ts')) return parseL1Definition(readFileSync(path, 'utf8'));
       const loaded = (await import(pathToFileURL(path).href)) as Rec;
       return loaded[exportName];
     },

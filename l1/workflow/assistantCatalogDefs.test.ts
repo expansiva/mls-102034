@@ -494,6 +494,7 @@ test('rt394: the release reader reads the L1 def as text, and a broken one is a 
     writeFileSync(path.join(dir, 'good.defs.ts'), `export const definition = ${JSON.stringify({ data: { requests: [] } })} as const;\n`);
     writeFileSync(path.join(dir, 'broken.defs.ts'), 'export const definition = { data: 1 };\n');
     writeFileSync(path.join(dir, 'left.defs.js'), 'export const definition = {};\n');
+    writeFileSync(path.join(dir, '..', 'system.js'), 'export default { id: "sys" };\n');
     process.chdir(root);
     delete process.env.COLLAB_DRAFT;
     setDefsSourceFallbackForTests(false);
@@ -501,6 +502,8 @@ test('rt394: the release reader reads the L1 def as text, and a broken one is a 
     assert.deepEqual(release.list(folder), ['broken.defs.ts', 'good.defs.ts']);
     assert.deepEqual(await release.read(`${folder}/good.defs.ts`, 'definition'), { data: { requests: [] } });
     assert.equal(await release.read(`${folder}/absent.defs.ts`, 'definition'), undefined);
+    // An L1 file that is not a def (an external system declaration) is still imported.
+    assert.deepEqual(await release.read(`l1/${moduleId}/layer_2_application/system.js`, 'default'), { id: 'sys' });
     const catalog = await buildCatalogFromDefs(release, projectId, moduleId);
     assert.ok(catalog);
     const issues = catalog.issues as string[];
