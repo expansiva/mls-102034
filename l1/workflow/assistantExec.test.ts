@@ -379,3 +379,28 @@ test('the person path (and the Nora) carries no member of an agent', async () =>
   assert.equal('agentMdmId' in (calls.requests[0].meta ?? {}), false);
   assert.equal('actorType' in (calls.requests[0].meta ?? {}), false);
 });
+
+test('a paged query gets the first page for what did not come, for the person and for the agent; nothing else is touched', async () => {
+  const paged = { ...item('modA.pages', 'qry', ['boss']), pageParam: 'page', pageSizeParam: 'pageSize' };
+  const catalog = { ...CATALOG, queries: [...CATALOG.queries, paged] };
+  const { ctx, deps, calls } = setup(undefined, {
+    catalogs: createAssistantCatalogSource({ projectId: '102047', releaseId: () => 'r1', importCatalog: async (moduleId) => (moduleId === 'modA' ? catalog : undefined) }),
+    agent: { allowedActions: async () => ({ ok: true, allowed: ['modA.pages'] }) },
+  });
+  const cases: Array<[unknown, unknown]> = [
+    [{}, { page: 1, pageSize: 20 }],
+    [undefined, { page: 1, pageSize: 20 }],
+    [{ page: 3, status: 'open' }, { page: 3, pageSize: 20, status: 'open' }],
+    [{ pageSize: 5 }, { page: 1, pageSize: 5 }],
+    [{ page: 2, pageSize: 7 }, { page: 2, pageSize: 7 }],
+    ['text', 'text'],
+  ];
+  for (const [index, [sent, expected]] of cases.entries()) {
+    await execAssistantAction(ctx, deps, input({ actionId: 'modA.pages', input: sent, commandId: `pg-${index}` }, ['modA:boss']));
+    assert.deepEqual(calls.requests[index].params, expected);
+  }
+  await execAssistantAction(ctx, deps, { onBehalfOf: { agentId: 'ag-1', via: 'agent' }, actionId: 'modA.pages', input: {}, commandId: 'pg-agent' });
+  assert.deepEqual(calls.requests[cases.length].params, { page: 1, pageSize: 20 });
+  await execAssistantAction(ctx, deps, input({ actionId: 'modA.list', input: {}, commandId: 'pg-none' }));
+  assert.deepEqual(calls.requests[cases.length + 1].params, {}, 'a query that does not page gets what was sent');
+});

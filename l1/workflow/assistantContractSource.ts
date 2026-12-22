@@ -1,9 +1,10 @@
 /// <mls fileReference="_102034_/l1/workflow/assistantContractSource.ts" enhancement="_blank"/>
 
 /**
- * Reader of the L2 contract sources the release carries (`l2/<module>/web/contracts/<page>.defs.ts`): TypeScript types
- * only. A small tokenizer and a recursive-descent parser read the subset the contract generator emits (object literals,
- * unions of string literals, arrays, tuples, named interfaces and types). Pure: no `mls`, no files, nothing evaluated.
+ * The type of a TypeScript contract as data (`AsTypeNode`), which the check of the input of the cm runs on, and the
+ * reader of that data from a source: a small tokenizer and a recursive-descent parser of types (object literals, unions
+ * of string literals, arrays, tuples, named interfaces and types). Pure: no `mls`, no files, nothing evaluated. The
+ * server reads no source with it: the test of `cmInputTypes.ts` does, to demand that the data follows `cm.ts`.
  */
 
 export type AsTypeNode =
@@ -22,21 +23,13 @@ export interface AsTypeField {
   type: AsTypeNode;
 }
 
-export interface AsContractRoute {
-  route: string;
-  kind: string;
-  writes: string;
-  input: AsTypeNode;
-  output: AsTypeNode | undefined;
-}
-
 // ---- TypeScript type parser ----
 
 type Token = { kind: 'punct' | 'string' | 'ident' | 'number'; value: string };
 
 const PUNCT = new Set(['{', '}', '[', ']', '(', ')', '<', '>', ';', ',', ':', '?', '|', '&', '=']);
 
-export function tokenize(text: string): Token[] {
+function tokenize(text: string): Token[] {
   const tokens: Token[] = [];
   let i = 0;
   while (i < text.length) {
@@ -210,20 +203,11 @@ class TypeParser {
   }
 }
 
-export function parseTypeText(text: string): AsTypeNode {
-  const parser = new TypeParser(tokenize(text));
-  const node = parser.parseType();
-  if (!parser.done) throw new Error('trailing tokens after type');
-  return node;
-}
-
 export interface AsParsedContract {
   types: Record<string, AsTypeNode>;
-  routes: AsContractRoute[];
 }
 
-// Reads every `export interface X { }` / `export type X = ...;` and collects the routes:
-// properties whose key is a dotted route name and whose value is an object with a `kind`.
+// Reads every `export interface X { }` / `export type X = ...;` of the source.
 export function parseContractSource(source: string, options: { keepUnions?: boolean } = {}): AsParsedContract {
   const keepUnions = options.keepUnions === true;
   const tokens = tokenize(source);
@@ -271,41 +255,5 @@ export function parseContractSource(source: string, options: { keepUnions?: bool
     i += 1;
   }
 
-  const routes: AsContractRoute[] = [];
-  for (const node of Object.values(types)) {
-    if (node.kind !== 'object') continue;
-    for (const field of node.fields) {
-      if (!field.name.includes('.') || field.type.kind !== 'object') continue;
-      const kind = literalOf(field.type, 'kind');
-      if (!kind) continue;
-      const input: AsTypeNode = field.type.fields.find(item => item.name === 'input')?.type ?? { kind: 'object', fields: [] };
-      routes.push({ route: field.name, kind, writes: literalOf(field.type, 'writes'), input, output: field.type.fields.find(item => item.name === 'output')?.type });
-    }
-  }
-  return { types, routes };
-}
-
-function literalOf(node: { fields: AsTypeField[] }, name: string): string {
-  const field = node.fields.find(item => item.name === name);
-  return field?.type.kind === 'literal' ? field.type.values[0] ?? '' : '';
-}
-
-export interface AsTypeLeaf {
-  path: string;
-  required: boolean;
-  type: AsTypeNode;
-}
-
-// Flattens an input type into wire leaves, resolving named types from the same contract.
-export function flattenType(node: AsTypeNode, types: Record<string, AsTypeNode>, prefix = '', required = true, depth = 0): AsTypeLeaf[] {
-  if (depth > 8) return [{ path: prefix, required, type: { kind: 'primitive', name: 'unknown' } }];
-  if (node.kind === 'ref') {
-    const resolved = types[node.name];
-    if (!resolved) return [{ path: prefix, required, type: { kind: 'primitive', name: 'unknown' } }];
-    return flattenType(resolved, types, prefix, required, depth + 1);
-  }
-  if (node.kind === 'object') {
-    return node.fields.flatMap(field => flattenType(field.type, types, prefix ? `${prefix}.${field.name}` : field.name, required && !field.optional, depth + 1));
-  }
-  return [{ path: prefix, required, type: node }];
+  return { types };
 }

@@ -74,6 +74,8 @@ export interface AssistantExecDeps extends AssistantAccessDeps {
 }
 
 const KEY_PREFIX = 'assistant:';
+const FIRST_PAGE = 1;
+const PAGE_SIZE = 20;
 const FIXED_UNAVAILABLE = 'The operation could not be served now. Nothing was changed.';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -131,6 +133,16 @@ function withExpectedVersion(
   }
   cursor[parts[parts.length - 1]] = expectVersion;
   return { value: copy };
+}
+
+/** A paged query starts at its first page: only what did not come is filled, in the params the catalog names. */
+function withFirstPage(item: AssistantCatalogItem, value: unknown): unknown {
+  const defaults = [[item.pageParam, FIRST_PAGE], [item.pageSizeParam, PAGE_SIZE]]
+    .filter((pair): pair is [string, number] => typeof pair[0] === 'string');
+  if (defaults.length === 0 || (value !== undefined && value !== null && !isRecord(value))) return value;
+  const copy: Record<string, unknown> = { ...(isRecord(value) ? value : {}) };
+  for (const [name, fallback] of defaults) if (copy[name] === undefined) copy[name] = fallback;
+  return copy;
 }
 
 interface Found { moduleId: string; item: AssistantCatalogItem }
@@ -250,7 +262,7 @@ export async function execAssistantAction(
   try {
     const answer = await deps.execMessage({
       routine: item.route,
-      params: params.value,
+      params: withFirstPage(item, params.value),
       meta: agent
         // No person in the session: the author is the agent, by its id and the `agent` type; the actors are those of this action only.
         ? { requestId: input.commandId, userId: agent.agentId, actorId: agent.agentId, actorType: 'agent' as const, agentMdmId: (member as { mdmId: string }).mdmId, agentName: (member as { name: string }).name, actorScope: held, verifiedAuthorities: held }

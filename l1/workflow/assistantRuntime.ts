@@ -29,7 +29,7 @@ import {
   type AssistantCatalogInput,
   type AssistantCatalogResult,
 } from '/_102034_/l1/workflow/assistantCatalog.js';
-import { defsCatalogImporter, distDefsReader } from '/_102034_/l1/workflow/assistantCatalogDefs.js';
+import { factsCatalogImporter } from '/_102034_/l1/workflow/assistantCatalogFacts.js';
 import { execAssistantAction, type AssistantAgentAccess, type AssistantExecInput, type AssistantExecResult } from '/_102034_/l1/workflow/assistantExec.js';
 import { deliverReleaseCatalog, fingerprintCompiledJs, RELEASE_CATALOG_CONNECTION, RELEASE_CATALOG_OPERATION, type ReleaseCatalogDelivery } from '/_102034_/l1/workflow/releaseCatalogDelivery.js';
 import { readAppEnv } from '/_102034_/l1/server/layer_1_external/config/env.js';
@@ -123,7 +123,7 @@ export function createAssistantRunners(projectId: string): AssistantRunners {
   const catalogs = createAssistantCatalogSource({
     projectId,
     releaseId: () => getRunningRelease()?.id ?? null,
-    importCatalog: defsCatalogImporter(distDefsReader(projectId), projectId),
+    importCatalog: factsCatalogImporter(projectId),
   });
   const withAlpha = (meta: Parameters<typeof withAlphaAuthorities>[0], moduleId: string, project: string, controllersDir: string | undefined) =>
     withAlphaAuthorities(meta, moduleId, project, controllersDir);

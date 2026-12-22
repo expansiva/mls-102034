@@ -280,15 +280,15 @@ test('two processes delivering the same catalog at once serve it once: the lock 
   assert.equal(h.puts.length, 1);
 });
 
-test('rt394: a change only in a .defs.ts changes the fingerprint', () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rt394fp-'));
+test('the fingerprint counts the compiled .js alone: a def beside it changes nothing', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rt399fp-'));
   try {
     writeFileSync(path.join(dir, 'a.js'), 'one');
-    writeFileSync(path.join(dir, 'a.defs.ts'), 'export const definition = {"v":1};');
     const before = fingerprintCompiledJs([{ id: 'mod', dir }]).fingerprint;
+    writeFileSync(path.join(dir, 'a.defs.ts'), 'export const definition = {"v":1};');
     writeFileSync(path.join(dir, 'other.ts'), 'ignored');
     assert.equal(fingerprintCompiledJs([{ id: 'mod', dir }]).fingerprint, before);
-    writeFileSync(path.join(dir, 'a.defs.ts'), 'export const definition = {"v":2};');
+    writeFileSync(path.join(dir, 'a.js'), 'two');
     assert.notEqual(fingerprintCompiledJs([{ id: 'mod', dir }]).fingerprint, before);
   } finally {
     rmSync(dir, { recursive: true, force: true });

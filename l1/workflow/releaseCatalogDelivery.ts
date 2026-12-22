@@ -35,7 +35,7 @@ export interface ReleaseCatalogDeliveryDeps {
     put(ctx: RequestContext, params: { key: string; value: Record<string, unknown> }): Promise<unknown>;
   };
   /**
-   * Sha256 of the compiled `.js` and the `.defs.ts` of the module that serves `platform.releaseCatalogChanged`.
+   * Sha256 of the compiled `.js` of the module that serves `platform.releaseCatalogChanged`.
    * `null` when no route of the release serves that operation.
    */
   consumerFingerprint: () => Promise<string | null>;
@@ -163,8 +163,7 @@ export interface CompiledJsRoot {
 }
 
 /**
- * Sha256 of the `.js` and `.defs.ts` bytes of the compiled modules (the defs are read as text, so a change only in a def
- * must count). Each file enters as `<id>/<relative path>` plus its bytes,
+ * Sha256 of the `.js` bytes of the compiled modules. Each file enters as `<id>/<relative path>` plus its bytes,
  * sorted, so the order the directories are read does not change the result. A missing directory is listed in
  * `missing` and left out; it is never an error.
  */
@@ -199,7 +198,7 @@ function collectJs(dir: string, prefix: string, out: Array<{ key: string; bytes:
       collectJs(abs, key, out);
       continue;
     }
-    if (entry.isFile() && (entry.name.endsWith('.js') || entry.name.endsWith('.defs.ts'))) out.push({ key, bytes: readFileSync(abs) });
+    if (entry.isFile() && entry.name.endsWith('.js')) out.push({ key, bytes: readFileSync(abs) });
   }
 }
 

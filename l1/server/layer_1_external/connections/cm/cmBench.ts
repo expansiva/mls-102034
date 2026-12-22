@@ -13,7 +13,6 @@ import { setCmBenchForTests } from '/_102034_/l1/server/layer_1_external/connect
 import type { ConnectionRequest } from '/_102034_/l1/server/layer_1_external/connections/callConnection.js';
 import { resetProjectsConfigCache, resolveProjectsPath } from '/_102034_/l1/server/layer_1_external/config/projectConfig.js';
 import { createAssistantRunners } from '/_102034_/l1/workflow/assistantRuntime.js';
-import { setDefsSourceFallbackForTests } from '/_102034_/l1/workflow/assistantCatalogDefs.js';
 import type { CmCallId, CmCallOperations, CmServeId, CmServeOperations } from '/_102034_/l2/shared/contracts/connections/cm.js';
 import type { ConnectionContext, ConnectionResult } from '/_102034_/l2/shared/contracts/connections/types.js';
 
@@ -93,7 +92,6 @@ export function installCmBench(projectId: string, script: CmScript, options: CmB
     if (existsSync(join(options.projectRoot, 'dist', 'local'))) cpSync(join(options.projectRoot, 'dist', 'local'), join(sandbox, 'dist', 'local'), { recursive: true });
     process.chdir(sandbox);
     resetProjectsConfigCache();
-    setDefsSourceFallbackForTests(true);
   }
 
   setCmBenchForTests({
@@ -134,7 +132,6 @@ export function installCmBench(projectId: string, script: CmScript, options: CmB
       if (sandbox !== undefined) {
         process.chdir(previousCwd);
         resetProjectsConfigCache();
-        setDefsSourceFallbackForTests(false);
         rmSync(sandbox, { recursive: true, force: true });
         sandbox = undefined;
       }
