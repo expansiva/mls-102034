@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createAssistantCatalogSource, parseAssistantCatalog, type AssistantCatalogItem } from '/_102034_/l1/workflow/assistantCatalog.js';
-import { buildCatalogFromDefs, defsCatalogImporter, distDefsReader, setDefsSourceFallbackForTests, type DefsReader } from '/_102034_/l1/workflow/assistantCatalogDefs.js';
+import { buildCatalogFromDefs, defsCatalogImporter, distDefsReader, parseL1Definition, setDefsSourceFallbackForTests, type DefsReader } from '/_102034_/l1/workflow/assistantCatalogDefs.js';
 import { projectCatalog } from '/_102034_/l1/workflow/releaseCatalogDelivery.js';
 
 const APP = '999001';
@@ -81,10 +81,10 @@ function releaseA(extra: Files = {}): { files: Files; json: Record<string, unkno
         { route: 'modA.pageOne.cmdBulk', grantIds: ['g3'] },
       ],
     }),
-    'l1/modA/layer_1_external/auth/authorityMap.defs.js': wrap({
+    'l1/modA/layer_1_external/auth/authorityMap.defs.ts': wrap({
       entries: [{ grantId: 'g1', actorRef: 'member' }, { grantId: 'g2', actorRef: 'member' }, { grantId: 'g3', actorRef: 'manager' }],
     }),
-    'l1/modA/layer_1_external/adapters/integration/outbound.defs.js': wrap({ events: [{ on: 'Thing.send' }] }),
+    'l1/modA/layer_1_external/adapters/integration/outbound.defs.ts': wrap({ events: [{ on: 'Thing.send' }] }),
     ...extra,
   };
   const json: Record<string, unknown> = {
@@ -449,6 +449,62 @@ test('rt389: a draft reads the L4 source when the dist is missing; without the d
     const release = distDefsReader(projectId);
     assert.deepEqual(release.folders('l4'), []);
     assert.equal(await release.read(`l4/${moduleId}/integration.defs.ts`, 'default'), undefined);
+  } finally {
+    process.chdir(previousCwd);
+    if (previousDraft === undefined) delete process.env.COLLAB_DRAFT;
+    else process.env.COLLAB_DRAFT = previousDraft;
+    setDefsSourceFallbackForTests(false);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('rt394: parseL1Definition reads the old def and the v3 def with imports, interfaces and comments', () => {
+  assert.deepEqual(parseL1Definition('export const definition = {"data":{"usecaseId":"a"}} as const;\n'), { data: { usecaseId: 'a' } });
+  const v3 = [
+    "/// <mls fileReference=\"x\" enhancement=\"_blank\"/>",
+    "// export const definition is below { not this one }",
+    "import type { Row } from '/_102034_/l1/x.js';",
+    'export interface Input { row: Row; note: string }',
+    '',
+    'export const definition = {',
+    '  "data": { "usecaseId": "b", "doc": "braces { } and \\"quotes\\" and a slash \\\\" }',
+    '} as const satisfies UsecaseDef;',
+    'export function later(): void { }',
+    '',
+  ].join('\n');
+  assert.deepEqual(parseL1Definition(v3), { data: { usecaseId: 'b', doc: 'braces { } and "quotes" and a slash \\' } });
+  assert.equal(parseL1Definition('export const other = {};\n'), undefined);
+  assert.equal(parseL1Definition('export const definitionOfDone = {};\n'), undefined);
+  assert.throws(() => parseL1Definition('export const definition = { data: 1 };\n'), /JSON/u);
+  assert.throws(() => parseL1Definition('export const definition = buildIt({});\n'), /= \{/u);
+  assert.throws(() => parseL1Definition('export const definition = {"data": {\n'), /not closed/u);
+});
+
+test('rt394: the release reader reads the L1 def as text, and a broken one is a DEF_UNREADABLE line', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'rt394-'));
+  const projectId = '394001';
+  const moduleId = 'modT';
+  const previousCwd = process.cwd();
+  const previousDraft = process.env.COLLAB_DRAFT;
+  try {
+    writeFileSync(path.join(root, 'config.json'), `${JSON.stringify({ defaultProjectId: projectId, projects: { [projectId]: {} } })}\n`);
+    const folder = `l1/${moduleId}/layer_2_application/requests`;
+    const dir = path.join(root, 'dist', 'local', `_${projectId}_`, folder);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'good.defs.ts'), `export const definition = ${JSON.stringify({ data: { requests: [] } })} as const;\n`);
+    writeFileSync(path.join(dir, 'broken.defs.ts'), 'export const definition = { data: 1 };\n');
+    writeFileSync(path.join(dir, 'left.defs.js'), 'export const definition = {};\n');
+    process.chdir(root);
+    delete process.env.COLLAB_DRAFT;
+    setDefsSourceFallbackForTests(false);
+    const release = distDefsReader(projectId);
+    assert.deepEqual(release.list(folder), ['broken.defs.ts', 'good.defs.ts']);
+    assert.deepEqual(await release.read(`${folder}/good.defs.ts`, 'definition'), { data: { requests: [] } });
+    assert.equal(await release.read(`${folder}/absent.defs.ts`, 'definition'), undefined);
+    const catalog = await buildCatalogFromDefs(release, projectId, moduleId);
+    assert.ok(catalog);
+    const issues = catalog.issues as string[];
+    assert.equal(issues.filter((line) => line.startsWith(`DEF_UNREADABLE: ${folder}/broken.defs.ts:`)).length, 1);
   } finally {
     process.chdir(previousCwd);
     if (previousDraft === undefined) delete process.env.COLLAB_DRAFT;

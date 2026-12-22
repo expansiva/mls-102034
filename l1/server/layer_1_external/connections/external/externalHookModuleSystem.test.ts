@@ -50,7 +50,7 @@ before(() => {
   mkdirSync(path.join(dist, 'layer_1_external', 'connections'), { recursive: true });
   mkdirSync(path.join(dist, 'layer_2_application', 'requests'), { recursive: true });
   writeFileSync(path.join(dist, 'layer_1_external', 'connections', `${SYSTEM}.js`), `export default ${JSON.stringify(declaration)};\n`);
-  writeFileSync(path.join(dist, 'layer_2_application', 'requests', 'telegram.defs.js'), `export const definition = ${JSON.stringify({
+  writeFileSync(path.join(dist, 'layer_2_application', 'requests', 'telegram.defs.ts'), `export const definition = ${JSON.stringify({
     data: { requests: [{ route: ROUTE, kind: 'cmd', serves: `${SYSTEM}.messageArrived` }] },
   })};\n`);
   writeFileSync(path.join(root, 'config.json'), JSON.stringify({

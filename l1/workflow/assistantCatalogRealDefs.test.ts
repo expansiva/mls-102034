@@ -35,7 +35,7 @@ function releaseOf(root: string): void {
   mkdirSync(path.join(root, 'l5'), { recursive: true });
   for (const file of ['project.json', 'config.json']) cpSync(path.join(SOURCE, 'l5', file), path.join(root, 'l5', file));
   for (const moduleId of MODULES) {
-    emit(path.join(SOURCE, 'l1', moduleId), path.join(root, 'l1', moduleId));
+    cpSync(path.join(SOURCE, 'l1', moduleId), path.join(root, 'l1', moduleId), { recursive: true });
     emit(path.join(SOURCE, 'l4', moduleId), path.join(root, 'l4', moduleId));
     const contracts = path.join(SOURCE, 'l2', moduleId, 'web', 'contracts');
     if (existsSync(contracts)) cpSync(contracts, path.join(root, 'l2', moduleId, 'web', 'contracts'), { recursive: true });
@@ -45,7 +45,7 @@ function releaseOf(root: string): void {
 function readerOf(root: string): DefsReader {
   const at = (file: string): string => path.join(root, file);
   return {
-    list: (folder) => (existsSync(at(folder)) ? readdirSync(at(folder)).filter((name) => name.endsWith('.defs.js')).sort() : []),
+    list: (folder) => (existsSync(at(folder)) ? readdirSync(at(folder)).filter((name) => name.endsWith(folder.startsWith('l1/') ? '.defs.ts' : '.defs.js')).sort() : []),
     folders: () => [],
     async read(file, exportName) {
       if (!existsSync(at(file))) return undefined;

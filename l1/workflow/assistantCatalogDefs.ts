@@ -14,11 +14,14 @@ import { parseContractSource, type AsContractRoute, type AsTypeNode } from '/_10
  * It is a function of the release: no emitted file, no module name, nothing derived that can be stale.
  */
 export interface DefsReader {
-  /** Sorted `*.defs.js` names of a folder of the app's dist (relative to `_<app>_/`); `[]` when the folder is absent. */
+  /** Sorted def names of a folder of the app's dist (relative to `_<app>_/`): `*.defs.ts` under `l1/`, `*.defs.js` elsewhere; `[]` when the folder is absent. */
   list(folder: string): string[];
   /** Sorted subdirectory names of a folder, by the same path as `list`; `[]` when the folder is absent. */
   folders(folder: string): string[];
-  /** One export (`definition`, or `default` for L4) of a dist file; `undefined` when the file is absent; throws when it cannot be read. */
+  /**
+   * One export (`definition`, or `default` for L4) of a dist file; `undefined` when the file is absent; throws when it cannot be read.
+   * A def under `l1/` is never imported: it is read as text, see `parseL1Definition`.
+   */
   read(file: string, exportName: 'definition' | 'default'): Promise<unknown | undefined>;
   /** A JSON file of the dist; `undefined` when absent. */
   json(file: string): unknown | undefined;
@@ -62,6 +65,42 @@ function readSourceWhenDistMissing(): boolean {
   return defsSourceFallback || (typeof draft === 'string' && draft !== '');
 }
 
+/**
+ * The `definition` of an L1 def source: one line starting with `export const definition`, and after its `=` an object in
+ * pure JSON. What comes before the line and after the object (`as const`, `satisfies X`) is ignored. A file without the
+ * line has no definition; a line whose object cannot be parsed throws.
+ */
+export function parseL1Definition(text: string): unknown {
+  const found = [...text.matchAll(/^export const definition\b/gmu)];
+  if (found.length === 0) return undefined;
+  if (found.length > 1) throw new Error('`export const definition` appears more than once');
+  const equals = text.indexOf('=', found[0].index + found[0][0].length);
+  const start = equals < 0 ? -1 : text.indexOf('{', equals);
+  if (start < 0 || text.slice(equals + 1, start).trim() !== '') throw new Error('`export const definition` is not followed by `= {`');
+  let depth = 0;
+  let quoted = false;
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index];
+    if (quoted) {
+      if (char === '\\') index += 1;
+      else if (char === '"') quoted = false;
+    } else if (char === '"') {
+      quoted = true;
+    } else if (char === '{') {
+      depth += 1;
+    } else if (char === '}') {
+      depth -= 1;
+      if (depth === 0) return JSON.parse(text.slice(start, index + 1)) as unknown;
+    }
+  }
+  throw new Error('the object of `definition` is not closed');
+}
+
+/** L1 defs are read as text; the L2 and L4 defs are the compiled `.js`. */
+function isL1(file: string): boolean {
+  return file.startsWith('l1/');
+}
+
 export function distDefsReader(projectId: string): DefsReader {
   const distPath = (file: string): string => {
     const dist = resolveProjectsPath(`dist/local/_${projectId}_/${file}`);
@@ -73,7 +112,8 @@ export function distDefsReader(projectId: string): DefsReader {
     list(folder) {
       const dir = distPath(folder);
       const fromSource = readSourceWhenDistMissing();
-      return existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith('.defs.js') || (fromSource && name.endsWith('.defs.ts'))).sort() : [];
+      const wanted = (name: string): boolean => (isL1(folder) ? name.endsWith('.defs.ts') : name.endsWith('.defs.js') || (fromSource && name.endsWith('.defs.ts')));
+      return existsSync(dir) ? readdirSync(dir).filter(wanted).sort() : [];
     },
     folders(folder) {
       const dir = distPath(folder);
@@ -83,6 +123,7 @@ export function distDefsReader(projectId: string): DefsReader {
     async read(file, exportName) {
       const path = distPath(file);
       if (!existsSync(path)) return undefined;
+      if (isL1(file)) return parseL1Definition(readFileSync(path, 'utf8'));
       const loaded = (await import(pathToFileURL(path).href)) as Rec;
       return loaded[exportName];
     },
@@ -298,11 +339,11 @@ async function collectFacts(reader: DefsReader, moduleId: string, issues: string
   const [usecases, controllers, authority, outbound, operations, journeys, ontologies, l4Workflows, config] = await Promise.all([
     readEach(reader, `${l1}/layer_2_application/usecases`, 'definition', issues),
     readEach(reader, `${l1}/layer_1_external/adapters/http/controllers`, 'definition', issues),
-    reader.read(`${l1}/layer_1_external/auth/authorityMap.defs.js`, 'definition').catch((error: unknown) => {
+    reader.read(`${l1}/layer_1_external/auth/authorityMap.defs.ts`, 'definition').catch((error: unknown) => {
       issues.push(`DEF_UNREADABLE: authorityMap: ${error instanceof Error ? error.message : String(error)}`);
       return undefined;
     }),
-    reader.read(`${l1}/layer_1_external/adapters/integration/outbound.defs.js`, 'definition').catch((error: unknown) => {
+    reader.read(`${l1}/layer_1_external/adapters/integration/outbound.defs.ts`, 'definition').catch((error: unknown) => {
       issues.push(`DEF_UNREADABLE: outbound: ${error instanceof Error ? error.message : String(error)}`);
       return undefined;
     }),
