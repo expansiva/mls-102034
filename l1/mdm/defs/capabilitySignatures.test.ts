@@ -297,6 +297,18 @@ test('tdm update takes the version that was read, and version-never-bumped is go
   assert.equal('version-never-bumped' in tdm.knownDivergences, false);
 });
 
+test('tdm transition takes the version that was read and the fields the flow writes', () => {
+  assert.deepEqual(tdm.signatures.transition, {
+    params: [
+      { name: 'id', type: 'string' },
+      { name: 'expectedVersion', type: 'number' },
+      { name: 'status', type: 'Status' },
+      { name: 'patch', type: 'Partial<Row>', optional: true },
+    ],
+    returns: 'Row',
+  });
+});
+
 test('the three catalogs hold 13, 9 and 33 signatures and 51 distinct ids', () => {
   assert.equal(Object.keys(tdm.signatures).length, 13);
   assert.equal(Object.keys(ddm.signatures).length, 9);
