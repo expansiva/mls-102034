@@ -35,7 +35,7 @@ function persona(alias: 'responsavel' | 'membro'): {
   };
 }
 
-function manifest(options?: { roleNames?: unknown; names?: { responsavel?: string; membro?: string } }) {
+function manifest(options?: { roleNames?: unknown; names?: { responsavel?: string; membro?: string }; semPapel?: boolean }) {
   const responsavel = persona('responsavel');
   const membro = persona('membro');
   if (options?.names?.responsavel) responsavel.name = options.names.responsavel;
@@ -51,7 +51,7 @@ function manifest(options?: { roleNames?: unknown; names?: { responsavel?: strin
     storagePrefix: 'desenv_',
     allowedOrigins: [ORIGIN, `http://localhost:${PORT}`],
     cookieKey: KEY,
-    personas: { responsavel, membro },
+    personas: { responsavel, membro, ...(options?.semPapel ? { semPapel: { ...persona('membro'), name: 'semPapel', personMdmId: 'mdm-semPapel', cmUserId: 'cm-semPapel', sub: `local-test:${PROJECT}:semPapel`, email: `semPapel.${PROJECT}@runtime.test` } } : {}) },
     ...(options?.roleNames ? { roleNames: options.roleNames } : {}),
   };
 }
@@ -60,6 +60,7 @@ function installBench(root: string, mode: 'development' | 'production', options?
   modules?: unknown[];
   roleNames?: unknown;
   names?: { responsavel?: string; membro?: string };
+  semPapel?: boolean;
 }): string {
   mkdirSync(join(root, `mls-${PROJECT}`, 'l5'), { recursive: true });
   writeFileSync(join(root, `mls-${PROJECT}`, 'l5', 'project.json'), JSON.stringify({ appEnv: mode }));
@@ -468,7 +469,7 @@ function opened(setCookie: string) {
 }
 
 async function withBench(
-  options: { modules?: unknown[]; roleNames?: unknown; names?: { responsavel?: string; membro?: string } },
+  options: { modules?: unknown[]; roleNames?: unknown; names?: { responsavel?: string; membro?: string }; semPapel?: boolean },
   run: (server: Awaited<ReturnType<typeof app>>) => Promise<void>,
 ) {
   const savedCwd = process.cwd();
@@ -529,7 +530,7 @@ test('a role post returns 204 and a cookie that opens only that role', async () 
     });
     const aliasDom = pageDom();
     await boot(pageScript(aliasPage.body), aliasDom.document);
-    assert.equal(aliasDom.elements.get('current')?.textContent, "all of this person's roles · Person 2 Bruno");
+    assert.equal(aliasDom.elements.get('current')?.textContent, "Current session: all of this person's roles · Person 2 Bruno");
 
     const page = await server.inject({
       method: 'GET',
@@ -538,7 +539,7 @@ test('a role post returns 204 and a cookie that opens only that role', async () 
     });
     const dom = pageDom();
     const run = await boot(pageScript(page.body), dom.document);
-    assert.equal(dom.elements.get('current')?.textContent, 'Module A · Actor A · Person 1 Ana');
+    assert.equal(dom.elements.get('current')?.textContent, 'Current session: Module A · Actor A · Person 1 Ana');
     await click(dom.elements.get('pick-enter'));
     assert.deepEqual(run.posts, [JSON.stringify({ persona: 'responsavel', moduleId: 'modA', actorId: 'actorA' })]);
     assert.deepEqual(run.assigned, ['/modA/a']);
@@ -628,7 +629,7 @@ test('switching the role on the same profile replaces the cookie', async () => {
     });
     const dom = pageDom();
     await boot(pageScript(page.body), dom.document);
-    assert.equal(dom.elements.get('current')?.textContent, 'Module A · Actor B · Person 1 Ana');
+    assert.equal(dom.elements.get('current')?.textContent, 'Current session: Module A · Actor B · Person 1 Ana');
   });
 });
 
@@ -656,8 +657,8 @@ test('two cookies with the same role and different people both stay valid', asyn
     assert.deepEqual(membro?.authorities, ['modA:actorA']);
 
     for (const [cookie, sentence] of [
-      [first, 'Module A · Actor A · Person 1 Ana'],
-      [second, 'Module A · Actor A · Person 2 Bruno'],
+      [first, 'Current session: Module A · Actor A · Person 1 Ana'],
+      [second, 'Current session: Module A · Actor A · Person 2 Bruno'],
     ] as const) {
       const page = await server.inject({
         method: 'GET',
@@ -694,10 +695,33 @@ test('a name that closes a script tag stays in the json and is shown as text', a
     assert.match(page.body, /\\u003c\/script>/);
     const dom = pageDom();
     await boot(pageScript(page.body), dom.document);
-    assert.equal(dom.elements.get('current')?.textContent, `Mod${broken}A · Act${broken}A · Person 1 N${broken}ame`);
+    assert.equal(dom.elements.get('current')?.textContent, `Current session: Mod${broken}A · Act${broken}A · Person 1 N${broken}ame`);
     assert.equal(dom.elements.get('person-responsavel-name')?.textContent, `N${broken}ame`);
     assert.equal(dom.elements.get('pick-module')?.children[0]?.textContent, `Mod${broken}A`);
     assert.equal(dom.elements.get('pick-roles')?.children[0]?.children[1]?.textContent, `Act${broken}A`);
+  });
+});
+
+test('a session that is not the member marks person 1, the one Enter uses', async () => {
+  await withBench({ modules: MODULES, semPapel: true }, async (server) => {
+    const selected = await server.inject({
+      method: 'POST',
+      url: '/__test/session',
+      headers: POST_HEADERS,
+      payload: { persona: 'semPapel' },
+    });
+    assert.equal(selected.statusCode, 204);
+    const page = await server.inject({
+      method: 'GET',
+      url: '/__test/session',
+      headers: { host: HOST, cookie: cookiePair(String(selected.headers['set-cookie'])) },
+    });
+    const dom = pageDom();
+    await boot(pageScript(page.body), dom.document);
+    assert.match(String(dom.elements.get('current')?.textContent), /^Current session: all of this person's roles/);
+    assert.equal(dom.elements.get('person-responsavel')?.checked, true);
+    assert.equal(dom.elements.get('person-membro')?.checked, false);
+    assert.match(page.body, /label \{ display: block \}/);
   });
 });
 
@@ -710,7 +734,7 @@ test('the page and its errors follow en, pt and es', async () => {
     assert.match(en.body, /Close other tabs of this origin before switching/);
     const enDom = pageDom();
     await boot(pageScript(en.body), enDom.document);
-    assert.equal(enDom.elements.get('current')?.textContent, 'none');
+    assert.equal(enDom.elements.get('current')?.textContent, 'Current session: none');
     assert.equal(enDom.elements.get('pick-enter')?.disabled, true);
     assert.equal(enDom.elements.get('person-responsavel')?.checked, true);
 
@@ -726,7 +750,7 @@ test('the page and its errors follow en, pt and es', async () => {
     assert.doesNotMatch(pt.body, /Leave session/);
     const ptDom = pageDom();
     await boot(pageScript(pt.body), ptDom.document);
-    assert.equal(ptDom.elements.get('current')?.textContent, 'nenhuma');
+    assert.equal(ptDom.elements.get('current')?.textContent, 'Sessão atual: nenhuma');
     assert.equal(ptDom.elements.get('banner')?.textContent, 'Sessão de teste local');
 
     const es = await server.inject({
@@ -739,7 +763,7 @@ test('the page and its errors follow en, pt and es', async () => {
     assert.match(es.body, /pruebas automáticas/);
     const esDom = pageDom();
     await boot(pageScript(es.body), esDom.document);
-    assert.equal(esDom.elements.get('current')?.textContent, 'ninguna');
+    assert.equal(esDom.elements.get('current')?.textContent, 'Sesión actual: ninguna');
 
     const rejected = await server.inject({
       method: 'POST',

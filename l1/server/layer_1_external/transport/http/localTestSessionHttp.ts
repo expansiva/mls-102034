@@ -29,6 +29,7 @@ interface BenchText {
   blocked: string;
   cacheFail: string;
   notChanged: string;
+  current: string;
   none: string;
   allRoles: string;
   enter: string;
@@ -53,6 +54,7 @@ const TEXT: Record<DraftDataLang, BenchText> = {
     blocked: 'Close the other tabs of this origin, then try again.',
     cacheFail: 'Could not clear the local message cache. The session was not changed.',
     notChanged: 'The session was not changed.',
+    current: 'Current session:',
     none: 'none',
     allRoles: "all of this person's roles",
     enter: 'Enter',
@@ -75,6 +77,7 @@ const TEXT: Record<DraftDataLang, BenchText> = {
     blocked: 'Feche as outras abas desta origem e tente de novo.',
     cacheFail: 'Não foi possível limpar o cache local de mensagens. A sessão não foi alterada.',
     notChanged: 'A sessão não foi alterada.',
+    current: 'Sessão atual:',
     none: 'nenhuma',
     allRoles: 'todos os papéis da pessoa',
     enter: 'Entrar',
@@ -97,6 +100,7 @@ const TEXT: Record<DraftDataLang, BenchText> = {
     blocked: 'Cierre las otras pestañas de este origen e intente de nuevo.',
     cacheFail: 'No se pudo limpiar la caché local de mensajes. La sesión no se cambió.',
     notChanged: 'La sesión no se cambió.',
+    current: 'Sesión actual:',
     none: 'ninguna',
     allRoles: 'todos los papeles de la persona',
     enter: 'Entrar',
@@ -141,7 +145,7 @@ interface PageData {
   modules: LocalTestRoleModule[];
   people: PagePerson[];
   text: Pick<BenchText,
-    'banner' | 'limit' | 'leave' | 'blocked' | 'cacheFail' | 'notChanged' | 'none' | 'allRoles'
+    'banner' | 'limit' | 'leave' | 'blocked' | 'cacheFail' | 'notChanged' | 'current' | 'none' | 'allRoles'
     | 'enter' | 'autoTitle' | 'autoHint' | 'module' | 'role' | 'person' | 'person1' | 'person2'>;
 }
 
@@ -287,6 +291,7 @@ function selectorHtml(state: LocalTestConfig, persona: LocalTestCookiePersona | 
       blocked: text.blocked,
       cacheFail: text.cacheFail,
       notChanged: text.notChanged,
+      current: text.current,
       none: text.none,
       allRoles: text.allRoles,
       enter: text.enter,
@@ -301,7 +306,7 @@ function selectorHtml(state: LocalTestConfig, persona: LocalTestCookiePersona | 
   };
   return `<!DOCTYPE html>
 <html lang="${lang}">
-<head><meta charset="utf-8"><title>${text.title}</title></head>
+<head><meta charset="utf-8"><title>${text.title}</title><style>label { display: block }</style></head>
 <body>
 <p id="banner"></p>
 <p id="current"></p>
@@ -368,18 +373,19 @@ function selectorHtml(state: LocalTestConfig, persona: LocalTestCookiePersona | 
   byId('person-membro-label').textContent = text.person2;
   byId('person-responsavel-name').textContent = data.people[0].name;
   byId('person-membro-name').textContent = data.people[1].name;
-  var current = byId('current');
-  if (!data.alias) current.textContent = text.none;
-  else if (!data.role) current.textContent = text.allRoles + ' · ' + personText(data.alias);
+  var sentence;
+  if (!data.alias) sentence = text.none;
+  else if (!data.role) sentence = text.allRoles + ' · ' + personText(data.alias);
   else {
     var shownModule = moduleById(data.role.moduleId);
     var shownRole = shownModule ? roleById(shownModule, data.role.actorId) : null;
-    current.textContent = (shownModule ? shownModule.title : data.role.moduleId)
+    sentence = (shownModule ? shownModule.title : data.role.moduleId)
       + ' · ' + (shownRole ? shownRole.title : data.role.actorId)
       + ' · ' + personText(data.alias);
   }
+  byId('current').textContent = text.current + ' ' + sentence;
   var chosenPerson = data.alias === 'membro' ? 'membro' : 'responsavel';
-  byId('person-responsavel').checked = data.alias !== 'membro' && data.alias !== 'semPapel';
+  byId('person-responsavel').checked = data.alias !== 'membro';
   byId('person-membro').checked = data.alias === 'membro';
   byId('person-responsavel').addEventListener('change', function () { chosenPerson = 'responsavel'; });
   byId('person-membro').addEventListener('change', function () { chosenPerson = 'membro'; });
