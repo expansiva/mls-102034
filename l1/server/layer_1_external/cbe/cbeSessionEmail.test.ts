@@ -23,6 +23,7 @@ function bench(): LocalTestConfig {
     allowedOrigins: [ORIGIN, `http://127.0.0.1:${PORT}`],
     cookieKey: 'k'.repeat(32),
     noAlpha: false,
+    roleNames: {},
     personas: {
       responsavel: {
         alias: 'responsavel',

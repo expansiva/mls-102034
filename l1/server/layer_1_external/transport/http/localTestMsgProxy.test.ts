@@ -56,6 +56,7 @@ function config(cmTarget: string): LocalTestConfig {
     allowedOrigins: [ORIGIN],
     cookieKey: '0123456789abcdef0123456789abcdef',
     noAlpha: false,
+    roleNames: {},
     personas: {
       responsavel: persona('responsavel', 'cm-responsavel'),
       membro: persona('membro', 'cm-membro'),

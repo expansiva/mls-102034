@@ -3,6 +3,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { hasDeclaredProjectMode, isTestMode, readProjectMode } from '/_102034_/l1/server/layer_1_external/config/projectMode.js';
 import { projectOrganizationOf } from '/_102034_/l1/server/layer_1_external/cbe/projectOrganization.js';
+import type { LocalTestRoleNames } from '/_102034_/l1/server/layer_1_external/config/localTestRoles.js';
 import { readProjectsConfig } from '/_102034_/l1/server/layer_1_external/config/projectConfig.js';
 
 /** Aliases provisioned by the lima bench. Browser-supplied MDM or cm ids are not a lookup key. */
@@ -34,6 +35,8 @@ export interface LocalTestConfig {
   cookieKey: string;
   /** The bench runs without the alpha super user and with the screen's refusal on. Absent in the manifest = false. */
   noAlpha: boolean;
+  /** Display names for the bench page. Absent in the manifest = {}. */
+  roleNames: LocalTestRoleNames;
   personas: Record<(typeof REQUIRED_ALIASES)[number], LocalTestPersona> & Partial<Record<LocalTestAlias, LocalTestPersona>>;
 }
 
@@ -146,6 +149,38 @@ function parseNoAlpha(value: unknown): boolean {
   return value;
 }
 
+const ROLE_ID = /^[A-Za-z][A-Za-z0-9]*$/u;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Absent = {}. A bad id or a name that is not non-empty text fails closed. */
+function parseRoleNames(value: unknown): LocalTestRoleNames {
+  if (value === undefined) return {};
+  if (!isPlainObject(value)) fail('local test session manifest is invalid');
+  const names: LocalTestRoleNames = {};
+  for (const [moduleId, moduleValue] of Object.entries(value)) {
+    if (!ROLE_ID.test(moduleId) || !isPlainObject(moduleValue) || !isPlainObject(moduleValue.actors)) {
+      fail('local test session manifest is invalid');
+    }
+    const actors: Record<string, string> = {};
+    for (const [actorId, title] of Object.entries(moduleValue.actors)) {
+      const text = stringField(title);
+      if (!ROLE_ID.test(actorId) || !text) fail('local test session manifest is invalid');
+      actors[actorId] = text;
+    }
+    const entry: LocalTestRoleNames[string] = { actors };
+    if (Object.prototype.hasOwnProperty.call(moduleValue, 'title')) {
+      const title = stringField(moduleValue.title);
+      if (!title) fail('local test session manifest is invalid');
+      entry.title = title;
+    }
+    names[moduleId] = entry;
+  }
+  return names;
+}
+
 function parsePersona(alias: LocalTestAlias, value: unknown): LocalTestPersona {
   if (value === null || typeof value !== 'object') fail('local test session manifest is invalid');
   const record = value as Record<string, unknown>;
@@ -224,6 +259,7 @@ function parseManifest(raw: unknown, projectId: string): LocalTestConfig {
     allowedOrigins,
     cookieKey,
     noAlpha: parseNoAlpha(manifest.noAlpha),
+    roleNames: parseRoleNames(manifest.roleNames),
     personas: semPapel ? { responsavel, membro, semPapel } : { responsavel, membro },
   };
 }

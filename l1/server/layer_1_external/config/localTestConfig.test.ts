@@ -270,6 +270,52 @@ test('presentation is accepted only when declared, and the cache ignores a later
   resetLocalTestConfigCache();
 });
 
+test('roleNames: absent means {}, a valid map is kept, a bad shape invalidates the manifest', () => {
+  const read = (extra: Record<string, unknown>) => loadLocalTestConfig(enabledEnv(), deps(JSON.stringify(manifest(extra))));
+  const absent = read({});
+  assert.equal(absent.enabled, true);
+  if (absent.enabled) assert.deepEqual(absent.roleNames, {});
+
+  const valid = read({
+    roleNames: {
+      modA: { title: ' Title A ', actors: { actorA: ' Name A ' } },
+      modB: { actors: {} },
+    },
+  });
+  assert.equal(valid.enabled, true);
+  if (valid.enabled) {
+    assert.equal(valid.roleNames.modA?.title, 'Title A');
+    assert.equal(valid.roleNames.modA?.actors.actorA, 'Name A');
+    assert.deepEqual(valid.roleNames.modB, { actors: {} });
+  }
+
+  const bad = [
+    [],
+    null,
+    'modA',
+    1,
+    { 'bad-id': { actors: {} } },
+    { '1mod': { actors: {} } },
+    { modA: [] },
+    { modA: null },
+    { modA: { title: 'Title A' } },
+    { modA: { actors: [] } },
+    { modA: { actors: { 'bad-id': 'Name' } } },
+    { modA: { actors: { actorA: '' } } },
+    { modA: { actors: { actorA: '   ' } } },
+    { modA: { actors: { actorA: 1 } } },
+    { modA: { title: '', actors: {} } },
+    { modA: { title: '   ', actors: {} } },
+    { modA: { title: 1, actors: {} } },
+  ];
+  for (const roleNames of bad) {
+    assert.throws(
+      () => read({ roleNames }),
+      (error: LocalTestConfigError) => error.message === 'local test session manifest is invalid',
+    );
+  }
+});
+
 test('with a project file the bench cmOrgId is the project organization; without one, the legacy id', () => {
   const dir = mkdtempSync(join(tmpdir(), 'rt338-bench-'));
   writeFileSync(join(dir, `${PROJECT}.json`), JSON.stringify({
@@ -289,5 +335,17 @@ test('with a project file the bench cmOrgId is the project organization; without
     assert.throws(() => loadLocalTestConfig(enabledEnv(), deps(JSON.stringify(manifest({ cmOrgId: 'org-project' })))), LocalTestConfigError);
   } finally {
     if (before === undefined) delete process.env.CBE_PROJECT_FILES_DIR; else process.env.CBE_PROJECT_FILES_DIR = before;
+  }
+});
+
+/** Same object as ROLE_NAMES_SAMPLE in scripts/runtime/prepareLocalTestBench.test.mjs. The two files do not import each other. */
+const ROLE_NAMES_SAMPLE = { modA: { title: 'Module A', actors: { actorA: 'Actor A' } } };
+
+test('a manifest that carries roleNames is accepted', () => {
+  const state = loadLocalTestConfig(enabledEnv(), deps(JSON.stringify(manifest({ roleNames: ROLE_NAMES_SAMPLE }))));
+  assert.equal(state.enabled, true);
+  if (state.enabled) {
+    assert.equal(state.roleNames.modA?.title, 'Module A');
+    assert.equal(state.roleNames.modA?.actors.actorA, 'Actor A');
   }
 });
