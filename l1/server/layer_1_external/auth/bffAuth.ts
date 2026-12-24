@@ -66,14 +66,22 @@ export function moduleAuthorities(claims: CollabAuthClaims | undefined, moduleId
 }
 
 /**
- * The routines of the monitor that a MODULE admin may reach for its own module (the external-systems screen). For every other
- * routine, `monitor.*` keeps only `monitor:` authorities, as before. The routine itself decides what the extra authorities
- * allow: it must still check that the module asked for is the one the authority names.
+ * The routines of the monitor that a MODULE admin may reach for its own module (the external-systems screen).
+ * `PERSON_MENU_ROUTINE` is the other exception. For every remaining routine, `monitor.*` keeps only `monitor:`
+ * authorities, as before. The routine itself decides what the extra authorities allow: it must still check that
+ * the module asked for is the one the authority names.
  */
 export const MODULE_ADMIN_ROUTINES: ReadonlySet<string> = new Set([
   'monitor.externalSystems.list',
   'monitor.externalSettings.set',
 ]);
+
+/**
+ * The apps menu belongs to the person, not to the monitor. This routine receives every role she holds, so the
+ * gate can admit her and the handler can keep only what she may open. Every other monitor routine, including
+ * `monitor.config.load`, still receives only `monitor:` authorities.
+ */
+export const PERSON_MENU_ROUTINE = 'monitor.appsMenu.load';
 
 /**
  * The platform admin role as the issuer writes it on the token (`active_org.teams[].roles`): `collab-sites:admin`, the role
@@ -99,13 +107,14 @@ export function derivedModuleAdmins(authorities: readonly string[], projectModul
   return copy;
 }
 
-/** `moduleAuthorities`, plus every `<module>:admin` of the user for the routines in `MODULE_ADMIN_ROUTINES` only. */
+/** `moduleAuthorities`, plus every `<module>:admin` for `MODULE_ADMIN_ROUTINES`. `PERSON_MENU_ROUTINE` receives every role. */
 export function routineAuthorities(
   claims: CollabAuthClaims | undefined,
   moduleId: string,
   routine: string,
   projectModules: readonly string[] = [],
 ): string[] {
+  if (routine === PERSON_MENU_ROUTINE) return derivedModuleAdmins(claimAuthorities(claims), projectModules);
   const own = moduleAuthorities(claims, moduleId);
   if (!MODULE_ADMIN_ROUTINES.has(routine)) return own;
   const admins = derivedModuleAdmins(claimAuthorities(claims), projectModules)
