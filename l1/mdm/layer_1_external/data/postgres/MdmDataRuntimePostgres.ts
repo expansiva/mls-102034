@@ -2,6 +2,7 @@
 import type { Pool, PoolClient } from 'pg';
 import type { AppEnv } from '/_102034_/l1/server/layer_1_external/config/env.js';
 import { createPostgresModuleDataRuntime } from '/_102034_/l1/server/layer_1_external/data/moduleDataRuntime.js';
+import { assertWhereValues } from '/_102034_/l1/server/layer_1_external/data/whereGuard.js';
 import { createRuntimeUuid } from '/_102029_/l2/webCrypto.js';
 import { AppError } from '/_102034_/l1/server/layer_2_controllers/contracts.js';
 import type {
@@ -69,6 +70,7 @@ class TableRuntimePostgres<TRecord extends object> implements ITableRuntime<TRec
   ) {}
 
   public async findOne(input: { where: Partial<TRecord> }): Promise<TRecord | null> {
+    assertWhereValues(this.tableName, 'findOne', input.where);
     const where = buildWhereClause(input.where);
     const rows = await queryRows<TRecord>(
       this.executor,
@@ -123,6 +125,7 @@ class TableRuntimePostgres<TRecord extends object> implements ITableRuntime<TRec
   }
 
   public async update(input: { where: Partial<TRecord>; patch: Partial<TRecord> }): Promise<void> {
+    assertWhereValues(this.tableName, 'update', input.where);
     const patchEntries = Object.entries(input.patch).filter(([, value]) => value !== undefined);
     if (patchEntries.length === 0) {
       return;
@@ -138,6 +141,7 @@ class TableRuntimePostgres<TRecord extends object> implements ITableRuntime<TRec
   }
 
   public async delete(input: { where: Partial<TRecord> }): Promise<void> {
+    assertWhereValues(this.tableName, 'delete', input.where);
     const where = buildWhereClause(input.where);
     await this.executor.query(
       `DELETE FROM ${quoteIdentifier(this.tableName)} ${where.sql}`.trim(),

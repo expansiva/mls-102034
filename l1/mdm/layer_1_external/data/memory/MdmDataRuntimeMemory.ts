@@ -1,5 +1,6 @@
 /// <mls fileReference="_102034_/l1/mdm/layer_1_external/data/memory/MdmDataRuntimeMemory.ts" enhancement="_blank" />
 import { AppError } from '/_102034_/l1/server/layer_2_controllers/contracts.js';
+import { assertWhereValues } from '/_102034_/l1/server/layer_1_external/data/whereGuard.js';
 import { readAppEnv } from '/_102034_/l1/server/layer_1_external/config/env.js';
 import type { AppEnv } from '/_102034_/l1/server/layer_1_external/config/env.js';
 import { projectsConfigExists } from '/_102034_/l1/server/layer_1_external/config/projectConfig.js';
@@ -11,6 +12,7 @@ import {
 } from '/_102034_/l1/server/layer_1_external/data/moduleDataRuntime.js';
 import { findResolvedTableDefinition } from '/_102034_/l1/server/layer_1_external/persistence/registry.js';
 import { createMemoryMdmIdentityUsersReader } from '/_102034_/l1/mdm/layer_1_external/data/memory/MdmIdentityUsersMemory.js';
+import { getMdmTableNames } from '/_102034_/l1/mdm/tableNames.js';
 import type {
   IDataRuntime,
   IDocumentRuntime,
@@ -66,7 +68,10 @@ class TableRuntimeMemory<TRecord> implements ITableRuntime<TRecord> {
   private readonly records: TRecord[] = [];
   private seeded = false;
 
-  public constructor(private readonly seedLoader?: () => Promise<TRecord[]>) {}
+  public constructor(
+    private readonly tableName: string,
+    private readonly seedLoader?: () => Promise<TRecord[]>,
+  ) {}
 
   private async ensureSeeded(): Promise<void> {
     if (this.seeded) {
@@ -78,6 +83,7 @@ class TableRuntimeMemory<TRecord> implements ITableRuntime<TRecord> {
   }
 
   public async findOne(input: { where: Partial<TRecord> }): Promise<TRecord | null> {
+    assertWhereValues(this.tableName, 'findOne', input.where);
     await this.ensureSeeded();
     const record = this.records.find((current) => matchesWhere(current, input.where));
     return record ? { ...record } : null;
@@ -128,6 +134,7 @@ class TableRuntimeMemory<TRecord> implements ITableRuntime<TRecord> {
   }
 
   public async update(input: { where: Partial<TRecord>; patch: Partial<TRecord> }): Promise<void> {
+    assertWhereValues(this.tableName, 'update', input.where);
     await this.ensureSeeded();
     const record = this.records.find((current) => matchesWhere(current, input.where));
     if (!record) {
@@ -138,6 +145,7 @@ class TableRuntimeMemory<TRecord> implements ITableRuntime<TRecord> {
   }
 
   public async delete(input: { where: Partial<TRecord> }): Promise<void> {
+    assertWhereValues(this.tableName, 'delete', input.where);
     await this.ensureSeeded();
     const filtered = this.records.filter((record) => !matchesWhere(record, input.where));
     this.records.length = 0;
@@ -313,24 +321,25 @@ function bindTransactionRuntime(runtime: IDataRuntime): IDataRuntime {
 export function createMemoryDataRuntime(options: { sandbox?: boolean } = {}): IDataRuntime {
   const sandbox = options.sandbox === true;
   const env = readAppEnv();
+  const tableNames = getMdmTableNames(env.appEnv);
   const keyedTails = new Map<string, Promise<void>>();
   const moduleData = createMemoryModuleDataRuntime(env);
   const runtime: IDataRuntime = {
     mode: 'memory',
     mdmDocument: new DocumentRuntimeMemory(() => loadSeedRows<MdmDocumentRecord>(env, 'mdmDocumentCache', sandbox)),
-    mdmEntityIndex: new TableRuntimeMemory<MdmEntityIndexRecord>(() => loadSeedRows<MdmEntityIndexRecord>(env, 'mdmEntityIndex', sandbox)),
-    mdmProspectIndex: new TableRuntimeMemory<MdmProspectIndexRecord>(),
-    mdmRelationship: new TableRuntimeMemory<MdmRelationshipRecord>(() => loadSeedRows<MdmRelationshipRecord>(env, 'mdmRelationship', sandbox)),
-    mdmProspectRelationship: new TableRuntimeMemory<MdmRelationshipRecord>(),
-    mdmAuditLog: new TableRuntimeMemory<MdmAuditLogIndexRecord>(),
-    mdmComment: new TableRuntimeMemory<MdmCommentRecord>(),
-    mdmAttachment: new TableRuntimeMemory<MdmAttachmentRecord>(),
-    mdmNumberSequence: new TableRuntimeMemory<MdmNumberSequenceRecord>(),
-    mdmMonitoringWrite: new TableRuntimeMemory<MdmMonitoringWriteRecord>(),
-    mdmErrorLog: new TableRuntimeMemory<MdmErrorLogRecord>(),
-    mdmStatusHistory: new TableRuntimeMemory<MdmStatusHistoryRecord>(),
-    mdmTag: new TableRuntimeMemory<MdmTagRecord>(),
-    mdmOutbox: new TableRuntimeMemory<MdmOutboxRecord>(),
+    mdmEntityIndex: new TableRuntimeMemory<MdmEntityIndexRecord>(tableNames.documentsEntitiesIndex, () => loadSeedRows<MdmEntityIndexRecord>(env, 'mdmEntityIndex', sandbox)),
+    mdmProspectIndex: new TableRuntimeMemory<MdmProspectIndexRecord>(tableNames.documentsProspectsIndex),
+    mdmRelationship: new TableRuntimeMemory<MdmRelationshipRecord>(tableNames.relationship, () => loadSeedRows<MdmRelationshipRecord>(env, 'mdmRelationship', sandbox)),
+    mdmProspectRelationship: new TableRuntimeMemory<MdmRelationshipRecord>(tableNames.prospectRelationship),
+    mdmAuditLog: new TableRuntimeMemory<MdmAuditLogIndexRecord>(tableNames.auditLog),
+    mdmComment: new TableRuntimeMemory<MdmCommentRecord>(tableNames.comment),
+    mdmAttachment: new TableRuntimeMemory<MdmAttachmentRecord>(tableNames.attachment),
+    mdmNumberSequence: new TableRuntimeMemory<MdmNumberSequenceRecord>(tableNames.numberSequence),
+    mdmMonitoringWrite: new TableRuntimeMemory<MdmMonitoringWriteRecord>(tableNames.monitoringWrite),
+    mdmErrorLog: new TableRuntimeMemory<MdmErrorLogRecord>(tableNames.errorLog),
+    mdmStatusHistory: new TableRuntimeMemory<MdmStatusHistoryRecord>(tableNames.statusHistory),
+    mdmTag: new TableRuntimeMemory<MdmTagRecord>(tableNames.tag),
+    mdmOutbox: new TableRuntimeMemory<MdmOutboxRecord>(tableNames.outbox),
     mdmRegistrationKv: new ModuleKvTableRuntime<MdmKvRecord>(moduleData, 'mdmKv'),
     pgQueue: new QueueRuntimeMemory(),
     moduleData,
