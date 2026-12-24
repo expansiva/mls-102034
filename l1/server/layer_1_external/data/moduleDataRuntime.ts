@@ -16,6 +16,7 @@ import {
 } from '/_102034_/l1/server/layer_1_external/persistence/registry.js';
 import { selectEligibleSeedRows } from '/_102034_/l1/server/layer_1_external/persistence/seedPolicy.js';
 import { AppError } from '/_102034_/l1/server/layer_2_controllers/contracts.js';
+import { assertWhereValues } from '/_102034_/l1/server/layer_1_external/data/whereGuard.js';
 
 type PgExecutor = Pool | PoolClient;
 
@@ -273,6 +274,7 @@ class MemoryTableRepository<TRecord extends object> implements ITableRepository<
   ) {}
 
   public async findOne(input: { where: Partial<TRecord> }): Promise<TRecord | null> {
+    assertWhereValues(this.definition.tableName, 'findOne', input.where);
     const record = this.records.find((entry) => matchesWhere(entry, input.where));
     return record ? { ...record } : null;
   }
@@ -294,6 +296,7 @@ class MemoryTableRepository<TRecord extends object> implements ITableRepository<
   }
 
   public async count(input?: IFindManyInput<TRecord>): Promise<number> {
+    assertWhereValues(this.definition.tableName, 'count', input?.where);
     return this.records.filter((entry) => matchesWhere(entry, input?.where) && matchesIlike(entry, input?.ilike)).length;
   }
 
@@ -337,6 +340,7 @@ class MemoryTableRepository<TRecord extends object> implements ITableRepository<
   }
 
   public async update(input: { where: Partial<TRecord>; patch: Partial<TRecord> }): Promise<void> {
+    assertWhereValues(this.definition.tableName, 'update', input.where);
     const versioned = definitionHasVersionColumn(this.definition);
     const record = this.records.find((entry) => matchesWhere(entry, input.where));
     if (!record) {
@@ -360,6 +364,7 @@ class MemoryTableRepository<TRecord extends object> implements ITableRepository<
   }
 
   public async delete(input: { where: Partial<TRecord> }): Promise<void> {
+    assertWhereValues(this.definition.tableName, 'delete', input.where);
     const next = this.records.filter((entry) => !matchesWhere(entry, input.where));
     this.records.length = 0;
     this.records.push(...next);
@@ -374,6 +379,7 @@ class PostgresTableRepository<TRecord extends object> implements ITableRepositor
   ) {}
 
   public async findOne(input: { where: Partial<TRecord> }): Promise<TRecord | null> {
+    assertWhereValues(this.definition.tableName, 'findOne', input.where);
     const where = buildWhereClause(input.where);
     const rows = await queryRows<TRecord>(
       this.executor,
@@ -389,6 +395,7 @@ class PostgresTableRepository<TRecord extends object> implements ITableRepositor
   }
 
   public async count(input?: IFindManyInput<TRecord>): Promise<number> {
+    assertWhereValues(this.definition.tableName, 'count', input?.where);
     const query = buildCountSql(this.definition.tableName, input);
     const rows = await queryRows<{ count: number }>(this.executor, query.sql, query.params);
     return Number(rows[0]?.count ?? 0);
@@ -450,6 +457,7 @@ class PostgresTableRepository<TRecord extends object> implements ITableRepositor
   }
 
   public async update(input: { where: Partial<TRecord>; patch: Partial<TRecord> }): Promise<void> {
+    assertWhereValues(this.definition.tableName, 'update', input.where);
     await this.executeMutation(undefined, async (executor) => {
       const versioned = definitionHasVersionColumn(this.definition);
       const patchEntries = Object.entries(versioned ? omitVersionField(input.patch) : input.patch)
@@ -502,6 +510,7 @@ class PostgresTableRepository<TRecord extends object> implements ITableRepositor
   }
 
   public async delete(input: { where: Partial<TRecord> }): Promise<void> {
+    assertWhereValues(this.definition.tableName, 'delete', input.where);
     await this.executeMutation(undefined, async (executor) => {
       const where = buildWhereClause(input.where);
       const rowsToDelete = requiresWriteBehind(this.definition)
