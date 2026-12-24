@@ -13,7 +13,7 @@ import { applyVerifiedEmailToSession, createDefaultRequestContext, execBff } fro
 import { initializeOrganizationForProcess } from '/_102034_/l1/mdm/layer_3_usecases/organizationBootstrap.js';
 import { AppError } from '/_102034_/l1/server/layer_2_controllers/contracts.js';
 import {
-  claimAuthorities, derivedModuleAdmins, isActorEnforcementOn, isBffAuthEnforced, moduleAuthorities, resolveBffSession, routineAuthorities, verifyAccessToken,
+  claimAuthorities, derivedModuleAdmins, holdsOnlyItsRole, isActorEnforcementOn, isBffAuthEnforced, moduleAuthorities, resolveBffSession, routineAuthorities, verifyAccessToken,
   type BffAuthOutcome,
 } from '/_102034_/l1/server/layer_1_external/auth/bffAuth.js';
 import { isAlphaAllAuthorities } from '/_102034_/l1/server/layer_1_external/config/alphaAuthorities.js';
@@ -459,8 +459,9 @@ export function sessionInfoBody(
   gate?: { company?: SessionInfoCompany | null; onboarding?: SessionInfoOnboarding },
   projectModules: readonly string[] = [],
 ) {
+  const roleOnly = holdsOnlyItsRole(session.claims);
   const real = claimAuthorities(session.claims);
-  const effective = effectiveAuthorities(real, override);
+  const effective = effectiveAuthorities(real, roleOnly ? null : override);
   return {
     authenticated: !!session.claims,
     email: session.claims?.email ?? null,
@@ -476,7 +477,7 @@ export function sessionInfoBody(
     canOverride: !refuseOverride(mode),
     appEnv: mode,
     expiresAt: typeof session.claims?.exp === 'number' ? new Date(session.claims.exp * 1000).toISOString() : null,
-    enforcement: { authentication: isBffAuthEnforced(), actors: isActorEnforcementOn() },
+    enforcement: { authentication: isBffAuthEnforced(), actors: roleOnly || isActorEnforcementOn() },
     reason: session.reason,
     ...(session.source === 'local-test' ? { sessionSource: 'local-test' as const } : {}),
     ...(gate && Object.prototype.hasOwnProperty.call(gate, 'company') ? { company: gate.company } : {}),
@@ -731,7 +732,8 @@ export function buildHttpServer() {
     if (session.newAccessToken) reply.header('set-cookie', refreshedAuthCookie(session.newAccessToken));
     const mode = readProjectMode(readAppEnv().projectId);
     const ctx = createDefaultRequestContext();
-    const override = session.claims && !refuseOverride(mode)
+    // A role session ignores the per-person override: it is leftover from older tests and would show another role.
+    const override = session.claims && !refuseOverride(mode) && !holdsOnlyItsRole(session.claims)
       ? await readAuthorityOverride(ctx, session.claims.sub)
       : null;
     return resolveSessionInfoBody(ctx, session, mode, override);
@@ -1027,6 +1029,8 @@ export async function handleHttpRequest(
       meta: {
         ...request.meta,
         source: 'http',
+        // Always from the verified claims, outside the claims block, so a browser value cannot turn it off.
+        verifiedAuthoritiesOnly: holdsOnlyItsRole(session.claims),
         // The VERIFIED identity, when there is one. execBff trusts this field only because the transport
         // just proved it against the JWKS — everything else the client claims about who it is is dropped.
         ...(session.claims ? {

@@ -54,6 +54,29 @@ test('withAlphaAuthorities soma os atores só com a chave ligada e verifiedUserI
   assert.deepEqual(emptyJwt?.verifiedAuthorities, [`${moduleId}:caixa`, `${moduleId}:garcom`]);
 });
 
+test('with alpha on, the role mark does not add actors, and without the mark it does', async () => {
+  const depsOn: AlphaAuthorityDeps = {
+    isAlphaAllAuthorities: () => true,
+    moduleActorRefs: async () => ['actorA', 'actorB'],
+  };
+  const marked: BffRequest['meta'] = {
+    source: 'http',
+    verifiedUserId: 'user-1',
+    verifiedAuthorities: ['modA:actorA'],
+    verifiedAuthoritiesOnly: true,
+  };
+  const kept = await withAlphaAuthorities(marked, 'modA', projectId, controllersDir, depsOn);
+  assert.deepEqual(kept?.verifiedAuthorities, ['modA:actorA']);
+
+  const open: BffRequest['meta'] = {
+    source: 'http',
+    verifiedUserId: 'user-1',
+    verifiedAuthorities: ['modA:actorA'],
+  };
+  const merged = await withAlphaAuthorities(open, 'modA', projectId, controllersDir, depsOn);
+  assert.deepEqual(merged?.verifiedAuthorities, ['modA:actorA', 'modA:actorB']);
+});
+
 test('via nora is trusted only from a message request, never from http, test or a made-up value', () => {
   assert.equal(trustedVia({ source: 'message', via: 'nora' }), 'nora');
   assert.equal(trustedVia({ source: 'http', via: 'nora' }), undefined);

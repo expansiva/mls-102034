@@ -167,6 +167,7 @@ export function normalizeRequest(request: BffRequest): BffRequest {
       verifiedUserId: request.meta?.verifiedUserId,
       verifiedEmail: request.meta?.verifiedEmail,
       verifiedAuthorities: request.meta?.verifiedAuthorities,
+      verifiedAuthoritiesOnly: request.meta?.verifiedAuthoritiesOnly,
       traceId: request.meta?.traceId ?? request.meta?.requestId ?? createUuidV7(),
       source: request.meta?.source ?? (readAppEnv().runtimeMode === 'memory' ? 'test' : 'http'),
       actorId: request.meta?.actorId,
@@ -199,6 +200,7 @@ export async function withAlphaAuthorities(
   deps: AlphaAuthorityDeps = {},
 ): Promise<BffRequest['meta']> {
   if (!meta || meta.source !== 'http' || !meta.verifiedUserId) return meta;
+  if (meta.verifiedAuthoritiesOnly === true) return meta;
   const isOn = deps.isAlphaAllAuthorities ?? isAlphaAllAuthorities;
   if (!isOn(projectId)) return meta;
   const loadRefs = deps.moduleActorRefs ?? moduleActorRefs;
@@ -273,7 +275,8 @@ export async function execBff(
     // scope as permissive, which is why the actor gate is inert for real traffic. Flipping it centrally —
     // here, once — spares regenerating every module, and it stays off until the issuer actually emits
     // authorities: turning it on before that would lock every user out of every module.
-    if (!ctx.sandbox && isActorEnforcementOn() && normalizedRequest.meta?.source === 'http') {
+    const authoritiesOnly = normalizedRequest.meta?.verifiedAuthoritiesOnly === true;
+    if (!ctx.sandbox && (isActorEnforcementOn() || authoritiesOnly) && normalizedRequest.meta?.source === 'http') {
       const authorities = normalizedRequest.meta?.verifiedAuthorities ?? [];
       if (authorities.length === 0) {
         throw new AppError(

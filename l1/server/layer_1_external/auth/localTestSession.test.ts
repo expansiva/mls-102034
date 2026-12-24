@@ -8,9 +8,12 @@ import {
   mintLocalTestCookie,
   readLocalTestCookie,
   setLocalTestConfigLoaderForTests,
+  setLocalTestProjectsConfigLoaderForTests,
   type LocalTestSessionClaims,
 } from '/_102034_/l1/server/layer_1_external/auth/localTestSession.js';
 import type { LocalTestConfig } from '/_102034_/l1/server/layer_1_external/config/localTestConfig.js';
+import type { LocalTestRole } from '/_102034_/l1/server/layer_1_external/config/localTestRoles.js';
+import type { ProjectModuleConfig, ProjectNavigationEntry, ProjectsConfig } from '/_102029_/l2/runtimeConfigTypes.js';
 
 const PROJECT = '102047';
 const PORT = 2047;
@@ -230,6 +233,128 @@ test('a broken manifest rejects a leftover local cookie and still skips a reques
     assert.equal(open.reject, false);
   } finally {
     setLocalTestConfigLoaderForTests();
+  }
+});
+
+const ROLE: LocalTestRole = { moduleId: 'modA', actorId: 'actorA' };
+
+function projectsWith(moduleId: string, actorId: string): ProjectsConfig {
+  const home: ProjectNavigationEntry & { actors: string[] } = {
+    id: 'home',
+    label: 'Home',
+    href: `/${moduleId}/home`,
+    actors: [actorId],
+  };
+  const moduleConfig: ProjectModuleConfig = {
+    moduleId,
+    basePath: `/${moduleId}`,
+    shellMode: 'spa',
+    navigation: [home],
+  };
+  return {
+    defaultProjectId: 'client',
+    shellTemplates: { spa: './spa.html', pwa: './pwa.html' },
+    projects: { client: { root: './client', modules: [moduleConfig] } },
+  };
+}
+
+function restoreLoaders(): void {
+  setLocalTestConfigLoaderForTests();
+  setLocalTestProjectsConfigLoaderForTests();
+}
+
+test('a role cookie round-trips as that one authority and the role mark', async () => {
+  const state = bench();
+  state.personas.responsavel = { ...state.personas.responsavel, authorities: ['modB:actorB', 'modC:actorC'] };
+  setLocalTestConfigLoaderForTests(() => state);
+  setLocalTestProjectsConfigLoaderForTests(() => projectsWith('modA', 'actorA'));
+  try {
+    const token = mintLocalTestCookie('responsavel', state, nowMs, ROLE);
+    const persona = readLocalTestCookie(token, state, HOST, '', nowMs);
+    assert.deepEqual(persona?.authorities, ['modA:actorA']);
+    assert.deepEqual(persona?.role, ROLE);
+    const session = await resolveBffSession(headers(`collab_local_test_${PROJECT}=${token}`));
+    assert.equal(session.reject, false);
+    assert.equal(session.claims?.local_test_role, 'modA:actorA');
+    assert.deepEqual(claimAuthorities(session.claims), ['modA:actorA']);
+  } finally {
+    restoreLoaders();
+  }
+});
+
+test('a role that left the release is refused', async () => {
+  const state = bench();
+  setLocalTestConfigLoaderForTests(() => state);
+  setLocalTestProjectsConfigLoaderForTests(() => projectsWith('modA', 'actorB'));
+  try {
+    const token = mintLocalTestCookie('responsavel', state, nowMs, ROLE);
+    assert.equal(readLocalTestCookie(token, state, HOST, '', nowMs), null);
+    const session = await resolveBffSession(headers(`collab_local_test_${PROJECT}=${token}`));
+    assert.equal(session.reason, 'invalid-token');
+    assert.equal(session.claims, undefined);
+  } finally {
+    restoreLoaders();
+  }
+});
+
+test('semPapel with a role is refused', async () => {
+  const state = bench();
+  state.personas.semPapel = {
+    alias: 'semPapel',
+    email: `semPapel.${PROJECT}@runtime.test`,
+    name: 'Sem papel',
+    sub: `local-test:${PROJECT}:semPapel`,
+    personMdmId: 'person-semPapel',
+    cmUserId: 'cm-semPapel',
+    authorities: [],
+  };
+  setLocalTestConfigLoaderForTests(() => state);
+  setLocalTestProjectsConfigLoaderForTests(() => projectsWith('modA', 'actorA'));
+  try {
+    const token = mintLocalTestCookie('semPapel', state, nowMs, ROLE);
+    assert.equal(readLocalTestCookie(token, state, HOST, '', nowMs), null);
+    const session = await resolveBffSession(headers(`collab_local_test_${PROJECT}=${token}`));
+    assert.equal(session.reason, 'invalid-token');
+    assert.equal(session.claims, undefined);
+  } finally {
+    restoreLoaders();
+  }
+});
+
+test('a tampered role is refused', async () => {
+  const state = bench();
+  setLocalTestConfigLoaderForTests(() => state);
+  setLocalTestProjectsConfigLoaderForTests(() => projectsWith('modA', 'actorB'));
+  try {
+    const token = mintLocalTestCookie('responsavel', state, nowMs, ROLE);
+    const [body, signature] = token.split('.');
+    const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as { role: string };
+    payload.role = 'modA:actorB';
+    const tampered = `${Buffer.from(JSON.stringify(payload)).toString('base64url')}.${signature}`;
+    assert.equal(readLocalTestCookie(tampered, state, HOST, '', nowMs), null);
+  } finally {
+    restoreLoaders();
+  }
+});
+
+test('an old cookie without a role still issues the persona authorities and no role mark', async () => {
+  const state = bench();
+  state.personas.responsavel = { ...state.personas.responsavel, authorities: ['modA:actorA', 'modB:actorB'] };
+  setLocalTestConfigLoaderForTests(() => state);
+  setLocalTestProjectsConfigLoaderForTests(() => {
+    throw new Error('the release is not read for an alias cookie');
+  });
+  try {
+    const token = mintLocalTestCookie('responsavel', state, nowMs);
+    const persona = readLocalTestCookie(token, state, HOST, '', nowMs);
+    assert.equal(persona?.role, undefined);
+    assert.deepEqual(persona?.authorities, ['modA:actorA', 'modB:actorB']);
+    const session = await resolveBffSession(headers(`collab_local_test_${PROJECT}=${token}`));
+    assert.equal(session.reject, false);
+    assert.equal(session.claims?.local_test_role, undefined);
+    assert.deepEqual(claimAuthorities(session.claims), ['modA:actorA', 'modB:actorB']);
+  } finally {
+    restoreLoaders();
   }
 });
 

@@ -113,6 +113,12 @@ export function routineAuthorities(
   return [...own, ...admins];
 }
 
+/** A bench session that entered as one role: `local_test_role` is a non-empty string. Alpha must not add authorities. */
+export function holdsOnlyItsRole(claims: CollabAuthClaims | undefined): boolean {
+  const mark = claims?.local_test_role;
+  return typeof mark === 'string' && mark.length > 0;
+}
+
 /**
  * Is an EMPTY authority list a refusal?
  *

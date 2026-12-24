@@ -43,6 +43,11 @@ export interface BffRequest {
     verifiedEmail?: string;
     /** The module's authorities (`<moduleId>:<actorId>`) from the verified claims — becomes actorScope. */
     verifiedAuthorities?: string[];
+    /**
+     * The transport set this from `local_test_role`. When true, alpha does not add authorities and an empty
+     * list is a refusal. A value from the browser is overwritten before it reaches here.
+     */
+    verifiedAuthoritiesOnly?: boolean;
     traceId?: string;
     source?: 'http' | 'message' | 'test';
     /**

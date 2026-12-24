@@ -6,6 +6,9 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { handleHttpRequest } from '/_102034_/l1/server/layer_1_external/transport/http/startServer.js';
+import { mintLocalTestCookie, setLocalTestConfigLoaderForTests, setLocalTestProjectsConfigLoaderForTests } from '/_102034_/l1/server/layer_1_external/auth/localTestSession.js';
+import type { LocalTestConfig } from '/_102034_/l1/server/layer_1_external/config/localTestConfig.js';
+import type { ProjectModuleConfig, ProjectNavigationEntry, ProjectsConfig } from '/_102029_/l2/runtimeConfigTypes.js';
 import { execMessage } from '/_102034_/l1/server/layer_1_external/transport/message/execMessage.js';
 import { createRequestContext, normalizeRequest } from '/_102034_/l1/server/layer_2_controllers/execBff.js';
 import { resetProjectsConfigCache } from '/_102034_/l1/server/layer_1_external/config/projectConfig.js';
@@ -174,6 +177,7 @@ const COPIED: Record<MetaKey, 'copied' | { leftOut: string }> = {
   verifiedUserId: 'copied',
   verifiedEmail: 'copied',
   verifiedAuthorities: 'copied',
+  verifiedAuthoritiesOnly: 'copied',
   traceId: 'copied',
   source: 'copied',
   via: 'copied',
@@ -191,7 +195,7 @@ const COPIED: Record<MetaKey, 'copied' | { leftOut: string }> = {
 
 test('every key of the meta of a request is copied by normalizeRequest or left out on purpose, with the reason', () => {
   const sample: Record<MetaKey, unknown> = {
-    requestId: 'r', userId: 'u', authToken: 't', verifiedUserId: 'vu', verifiedEmail: 've@example.test', verifiedAuthorities: ['m:a'], traceId: 'tr',
+    requestId: 'r', userId: 'u', authToken: 't', verifiedUserId: 'vu', verifiedEmail: 've@example.test', verifiedAuthorities: ['m:a'], verifiedAuthoritiesOnly: true, traceId: 'tr',
     source: 'message', via: 'nora', actorType: 'agent', agentMdmId: 'm1', agentName: 'n', connection: CONNECTION, actorId: 'a', actorScope: ['m:a'],
     activeCompanyId: 'c', activeUnitId: 'un', workspaceId: 'w', telemetry: [],
   };
@@ -203,6 +207,78 @@ test('every key of the meta of a request is copied by normalizeRequest or left o
       assert.ok(verdict.leftOut.length > 0, `${key} needs a reason`);
       assert.equal(normalized[key], undefined, `${key} is listed as left out but is copied`);
     }
+  }
+});
+
+test('a modA role calling another module is forbidden, and a browser false does not turn the rule off', async () => {
+  const projectId = '100001';
+  const host = 'localhost:10001';
+  const state: LocalTestConfig = {
+    enabled: true,
+    projectId,
+    organizationKey: 'org-bench',
+    companyMdmId: 'company-1',
+    cmOrgId: `runtime-test:${projectId}`,
+    cmTarget: 'http://127.0.0.1:8180',
+    storagePrefix: 'desenv_',
+    allowedOrigins: [`http://${host}`],
+    cookieKey: 'k'.repeat(32),
+    noAlpha: false,
+    roleNames: {},
+    personas: {
+      responsavel: {
+        alias: 'responsavel',
+        email: `responsavel.${projectId}@runtime.test`,
+        name: 'Responsavel',
+        sub: `local-test:${projectId}:responsavel`,
+        personMdmId: 'person-responsavel',
+        cmUserId: 'cm-responsavel',
+        authorities: ['modB:actorB'],
+      },
+      membro: {
+        alias: 'membro',
+        email: `membro.${projectId}@runtime.test`,
+        name: 'Membro',
+        sub: `local-test:${projectId}:membro`,
+        personMdmId: 'person-membro',
+        cmUserId: 'cm-membro',
+        authorities: [],
+      },
+    },
+  };
+  const home: ProjectNavigationEntry & { actors: string[] } = {
+    id: 'home',
+    label: 'Home',
+    href: '/modA/home',
+    actors: ['actorA'],
+  };
+  const moduleConfig: ProjectModuleConfig = {
+    moduleId: 'modA',
+    basePath: '/modA',
+    shellMode: 'spa',
+    navigation: [home],
+  };
+  const projects: ProjectsConfig = {
+    defaultProjectId: 'client',
+    shellTemplates: { spa: './spa.html', pwa: './pwa.html' },
+    projects: { client: { root: './client', modules: [moduleConfig] } },
+  };
+  setLocalTestConfigLoaderForTests(() => state);
+  setLocalTestProjectsConfigLoaderForTests(() => projects);
+  try {
+    const token = mintLocalTestCookie('responsavel', state, Date.now(), { moduleId: 'modA', actorId: 'actorA' });
+    const answer = await handleHttpRequest(
+      'POST',
+      '/execBff',
+      { routine: 'rt242.observe', params: {}, meta: { verifiedAuthoritiesOnly: false } },
+      ctx,
+      { cookie: `collab_local_test_${projectId}=${token}`, host },
+    );
+    assert.equal(answer.statusCode, 403);
+    assert.equal((answer.body as { error?: { code?: string } }).error?.code, 'FORBIDDEN_ACTOR');
+  } finally {
+    setLocalTestConfigLoaderForTests();
+    setLocalTestProjectsConfigLoaderForTests();
   }
 });
 

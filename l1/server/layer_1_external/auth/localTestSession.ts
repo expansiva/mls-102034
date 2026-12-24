@@ -8,6 +8,9 @@ import {
   type LocalTestConfigState,
   type LocalTestPersona,
 } from '/_102034_/l1/server/layer_1_external/config/localTestConfig.js';
+import { isLocalTestRole, type LocalTestRole } from '/_102034_/l1/server/layer_1_external/config/localTestRoles.js';
+import { readProjectsConfig } from '/_102034_/l1/server/layer_1_external/config/projectConfig.js';
+import type { ProjectsConfig } from '/_102029_/l2/runtimeConfigTypes.js';
 
 /** Selection cookie. The value is an HMAC payload, not an IdP JWT. */
 export const LOCAL_TEST_COOKIE_PREFIX = 'collab_local_test_';
@@ -33,7 +36,16 @@ interface SignedPayload {
   project: string;
   iat: number;
   exp: number;
+  /** `<moduleId>:<actorId>` when the bench entered as one role. Absent on an alias cookie. */
+  role?: string;
 }
+
+/** Persona from a cookie. `role` is set only when the cookie carried one role. */
+export interface LocalTestCookiePersona extends LocalTestPersona {
+  role?: LocalTestRole;
+}
+
+const ROLE_ID = /^[A-Za-z][A-Za-z0-9]*$/u;
 
 export function localTestCookieName(projectId: string): string {
   return `${LOCAL_TEST_COOKIE_PREFIX}${projectId}`;
@@ -56,8 +68,13 @@ function safeEqual(left: Buffer, right: Buffer): boolean {
   return timingSafeEqual(left, right);
 }
 
-/** Sign the bench selection. Ids stay in the manifest; the cookie carries only the alias. */
-export function mintLocalTestCookie(alias: LocalTestAlias, state: LocalTestConfig, nowMs = Date.now()): string {
+/** Sign the bench selection. An alias cookie carries the alias; a role cookie also carries `<moduleId>:<actorId>`. */
+export function mintLocalTestCookie(
+  alias: LocalTestAlias,
+  state: LocalTestConfig,
+  nowMs = Date.now(),
+  role?: LocalTestRole,
+): string {
   const iat = Math.floor(nowMs / 1000);
   const payload: SignedPayload = {
     alg: 'HS256',
@@ -65,6 +82,7 @@ export function mintLocalTestCookie(alias: LocalTestAlias, state: LocalTestConfi
     project: state.projectId,
     iat,
     exp: iat + LOCAL_TEST_MAX_AGE_SEC,
+    ...(role ? { role: `${role.moduleId}:${role.actorId}` } : {}),
   };
   const body = b64url(JSON.stringify(payload));
   return `${body}.${b64url(mac(body, state.cookieKey))}`;
@@ -112,9 +130,20 @@ function integerField(value: unknown): number | null {
   return typeof value === 'number' && Number.isInteger(value) ? value : null;
 }
 
+function roleFromPayload(value: unknown): LocalTestRole | 'absent' | 'invalid' {
+  if (value === undefined) return 'absent';
+  if (typeof value !== 'string') return 'invalid';
+  const parts = value.split(':');
+  if (parts.length !== 2) return 'invalid';
+  const [moduleId, actorId] = parts;
+  if (!moduleId || !actorId || !ROLE_ID.test(moduleId) || !ROLE_ID.test(actorId)) return 'invalid';
+  return { moduleId, actorId };
+}
+
 /**
  * Verify one cookie against the manifest. A forged person id or cm id in the payload is ignored:
- * the alias is the only selector, and the profile comes from the server-side manifest.
+ * the alias selects the profile from the server-side manifest. A role in the payload is checked
+ * against the release on every read; a bad form, `semPapel`, or a role the release no longer lists is a refusal.
  */
 export function readLocalTestCookie(
   token: string,
@@ -122,7 +151,7 @@ export function readLocalTestCookie(
   host: string,
   origin: string,
   nowMs = Date.now(),
-): LocalTestPersona | null {
+): LocalTestCookiePersona | null {
   if (!hostAllowed(host, state) || !originAllowed(origin, state)) return null;
   const parts = token.split('.');
   if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
@@ -153,24 +182,60 @@ export function readLocalTestCookie(
   const now = Math.floor(nowMs / 1000);
   if (now < iat || now >= exp) return null;
 
+  const role = roleFromPayload(payload.role);
+  if (role === 'invalid') return null;
+  if (role !== 'absent') {
+    if (alias === 'semPapel') return null;
+    const projects = readRunningProjects();
+    if (projects === 'error') return null;
+    if (!isLocalTestRole(projects, role)) return null;
+    const persona = lookupLocalTestPersona({ alias }, state);
+    if (!persona) return null;
+    return {
+      ...persona,
+      authorities: [`${role.moduleId}:${role.actorId}`],
+      role,
+    };
+  }
+
   return lookupLocalTestPersona({ alias }, state);
 }
 
-export function claimsForLocalTestPersona(persona: LocalTestPersona, state: LocalTestConfig): LocalTestSessionClaims {
+export function claimsForLocalTestPersona(
+  persona: LocalTestPersona & { role?: LocalTestRole },
+  state: LocalTestConfig,
+): LocalTestSessionClaims {
+  const roleMark = persona.role ? `${persona.role.moduleId}:${persona.role.actorId}` : undefined;
   return {
     sub: persona.sub,
     email: persona.email,
     name: persona.name,
     active_org: { id: state.cmOrgId },
     ...(persona.authorities.length > 0 ? { authorities: [...persona.authorities] } : {}),
+    ...(roleMark ? { local_test_role: roleMark } : {}),
   };
 }
 
 let loadConfig: () => LocalTestConfigState = () => getLocalTestConfig();
+let loadProjectsConfig: () => ProjectsConfig = () => readProjectsConfig();
 
 /** Tests substitute the manifest reader. Production always uses the process cache. */
 export function setLocalTestConfigLoaderForTests(loader?: () => LocalTestConfigState): void {
   loadConfig = loader ?? (() => getLocalTestConfig());
+}
+
+/** Tests substitute the release reader used to check a role. Production reads the running config. */
+export function setLocalTestProjectsConfigLoaderForTests(loader?: () => ProjectsConfig): void {
+  loadProjectsConfig = loader ?? (() => readProjectsConfig());
+}
+
+function readRunningProjects(): ProjectsConfig | 'error' {
+  try {
+    return loadProjectsConfig();
+  } catch (error) {
+    console.error(`[local-test] role config unreadable: ${error instanceof Error ? error.message : String(error)}`);
+    return 'error';
+  }
 }
 
 function loadState(): LocalTestConfigState | 'error' {
