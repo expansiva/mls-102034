@@ -6,11 +6,11 @@
 // O verificador de token é o único stub, e por isso ele entra por parâmetro: assinar um JWT de
 // verdade exigiria a JWKS do collab-auth, que é o que o teste NÃO deve depender.
 
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { registerGitRoutes, type GitTokenVerifier } from '/_102034_/l1/server/layer_1_external/transport/http/gitHttp.js';
@@ -78,8 +78,9 @@ function git(cwd: string, args: string[], env: Record<string, string> = {}): Pro
 
 interface Fixture { root: string; repo: string; app: FastifyInstance; port: number }
 
-async function setup(): Promise<Fixture> {
+async function setup(t: TestContext): Promise<Fixture> {
   const root = mkdtempSync(join(tmpdir(), 'collab-git-http-'));
+  t.after(() => { rmSync(root, { recursive: true, force: true }); });
   const repo = join(root, `mls-${PROJECT_ID}`);
   await git(root, ['init', '-b', 'main', `mls-${PROJECT_ID}`]);
   // updateInstead: é como os repos da VM nascem (gitReposSetup/projectInit) — o push atualiza a
@@ -106,8 +107,8 @@ function urlWith(port: number, token: string, project = PROJECT_ID): string {
   return `http://collab:${token}@127.0.0.1:${port}/git/mls-${project}.git`;
 }
 
-test('sem token ⇒ 401 com WWW-Authenticate (sem ele o git nunca chama o credential helper)', async () => {
-  const fx = await setup();
+test('sem token ⇒ 401 com WWW-Authenticate (sem ele o git nunca chama o credential helper)', async (t) => {
+  const fx = await setup(t);
   try {
     const response = await fetch(`http://127.0.0.1:${fx.port}/git/mls-${PROJECT_ID}.git/info/refs?service=git-upload-pack`);
     assert.equal(response.status, 401);
@@ -117,8 +118,8 @@ test('sem token ⇒ 401 com WWW-Authenticate (sem ele o git nunca chama o creden
   }
 });
 
-test('token inválido ⇒ 401, e a razão NÃO vai para o cliente', async () => {
-  const fx = await setup();
+test('token inválido ⇒ 401, e a razão NÃO vai para o cliente', async (t) => {
+  const fx = await setup(t);
   try {
     const response = await fetch(
       `http://127.0.0.1:${fx.port}/git/mls-${PROJECT_ID}.git/info/refs?service=git-upload-pack`,
@@ -134,8 +135,8 @@ test('token inválido ⇒ 401, e a razão NÃO vai para o cliente', async () => 
   }
 });
 
-test('projeto que não está nesta VM ⇒ 404, e nunca a casca do SPA', async () => {
-  const fx = await setup();
+test('projeto que não está nesta VM ⇒ 404, e nunca a casca do SPA', async (t) => {
+  const fx = await setup(t);
   try {
     const response = await fetch(
       `http://127.0.0.1:${fx.port}/git/mls-888888.git/info/refs?service=git-upload-pack`,
@@ -148,8 +149,8 @@ test('projeto que não está nesta VM ⇒ 404, e nunca a casca do SPA', async ()
   }
 });
 
-test('com token ⇒ /info/refs é o anúncio smart do git, com o pkt-line do serviço', async () => {
-  const fx = await setup();
+test('com token ⇒ /info/refs é o anúncio smart do git, com o pkt-line do serviço', async (t) => {
+  const fx = await setup(t);
   try {
     const response = await fetch(
       `http://127.0.0.1:${fx.port}/git/mls-${PROJECT_ID}.git/info/refs?service=git-upload-pack`,
@@ -167,8 +168,8 @@ test('com token ⇒ /info/refs é o anúncio smart do git, com o pkt-line do ser
   }
 });
 
-test('git clone de verdade pela porta https/http, com o token na senha do Basic', async () => {
-  const fx = await setup();
+test('git clone de verdade pela porta https/http, com o token na senha do Basic', async (t) => {
+  const fx = await setup(t);
   try {
     const dest = join(fx.root, 'clone');
     const cloned = await git(fx.root, ['clone', urlWith(fx.port, GOOD_TOKEN), dest]);
@@ -180,8 +181,8 @@ test('git clone de verdade pela porta https/http, com o token na senha do Basic'
   }
 });
 
-test('git push de verdade: aceito, e a worktree do repo da VM avança (updateInstead)', async () => {
-  const fx = await setup();
+test('git push de verdade: aceito, e a worktree do repo da VM avança (updateInstead)', async (t) => {
+  const fx = await setup(t);
   try {
     const dest = join(fx.root, 'clone-push');
     assert.equal((await git(fx.root, ['clone', urlWith(fx.port, GOOD_TOKEN), dest])).code, 0);
@@ -199,8 +200,8 @@ test('git push de verdade: aceito, e a worktree do repo da VM avança (updateIns
   }
 });
 
-test('push com token inválido ⇒ recusado, e nada entra no repo', async () => {
-  const fx = await setup();
+test('push com token inválido ⇒ recusado, e nada entra no repo', async (t) => {
+  const fx = await setup(t);
   try {
     const dest = join(fx.root, 'clone-ruim');
     assert.equal((await git(fx.root, ['clone', urlWith(fx.port, GOOD_TOKEN), dest])).code, 0);
@@ -216,8 +217,8 @@ test('push com token inválido ⇒ recusado, e nada entra no repo', async () => 
   }
 });
 
-test('o push log registra QUEM fez o quê, uma linha JSON por requisição', async () => {
-  const fx = await setup();
+test('o push log registra QUEM fez o quê, uma linha JSON por requisição', async (t) => {
+  const fx = await setup(t);
   try {
     const dest = join(fx.root, 'clone-log');
     assert.equal((await git(fx.root, ['clone', urlWith(fx.port, GOOD_TOKEN), dest])).code, 0);
@@ -232,8 +233,9 @@ test('o push log registra QUEM fez o quê, uma linha JSON por requisição', asy
   }
 });
 
-test('COLLAB_GIT_HTTP_ENABLED=false fecha a porta inteira (a parada de emergência)', async () => {
+test('COLLAB_GIT_HTTP_ENABLED=false fecha a porta inteira (a parada de emergência)', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'collab-git-off-'));
+  t.after(() => { rmSync(root, { recursive: true, force: true }); });
   process.env.COLLAB_GIT_PROJECT_ROOT = root;
   process.env.COLLAB_GIT_HTTP_ENABLED = 'false';
   const app = Fastify({ logger: false });
@@ -252,8 +254,8 @@ test('COLLAB_GIT_HTTP_ENABLED=false fecha a porta inteira (a parada de emergênc
   }
 });
 
-test('dois desenvolvedores ⇒ dois registros distintos no push log (a auditoria da gb50)', async () => {
-  const fx = await setup();
+test('dois desenvolvedores ⇒ dois registros distintos no push log (a auditoria da gb50)', async (t) => {
+  const fx = await setup(t);
   try {
     const dest = join(fx.root, 'clone-dois');
     assert.equal((await git(fx.root, ['clone', urlWith(fx.port, GOOD_TOKEN), dest])).code, 0);
@@ -270,12 +272,13 @@ test('dois desenvolvedores ⇒ dois registros distintos no push log (a auditoria
   }
 });
 
-test('clone com o credential helper do publishGit: sem token na URL, sem digitar nada', async () => {
-  const fx = await setup();
+test('clone com o credential helper do publishGit: sem token na URL, sem digitar nada', async (t) => {
+  const fx = await setup(t);
   try {
     // A prova do caminho real: a URL NÃO tem credencial. Quem responde ao desafio 401 é o helper,
     // lendo o token que o `publishGit login` gravou na home.
     const home = mkdtempSync(join(tmpdir(), 'collab-home-'));
+    t.after(() => { rmSync(home, { recursive: true, force: true }); });
     writeFileSync(join(home, 'token.json'), JSON.stringify({ token: GOOD_TOKEN }));
     mkdirSync(join(home, '.collab'), { recursive: true });
     writeFileSync(join(home, '.collab', 'publishGit.json'), JSON.stringify({ token: GOOD_TOKEN }));
@@ -292,8 +295,8 @@ test('clone com o credential helper do publishGit: sem token na URL, sem digitar
   }
 });
 
-test('token de SERVIÇO (gb53) é aceito e o push log o mostra como máquina, não pessoa', async () => {
-  const fx = await setup();
+test('token de SERVIÇO (gb53) é aceito e o push log o mostra como máquina, não pessoa', async (t) => {
+  const fx = await setup(t);
   try {
     const dest = join(fx.root, 'clone-servico');
     const cloned = await git(fx.root, ['clone', urlWith(fx.port, SERVICE_TOKEN), dest]);

@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -23,8 +23,9 @@ function g(cwd: string, ...args: string[]): string {
   return execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' }).trim();
 }
 
-test('promote, list, diff and discard against a real repository', async () => {
+test('promote, list, diff and discard against a real repository', async (t) => {
   const base = mkdtempSync(join(tmpdir(), 'promo-'));
+  t.after(() => { rmSync(base, { recursive: true, force: true }); });
   const repo = join(base, 'mls-1');
   mkdirSync(repo, { recursive: true });
   g(repo, 'init', '-b', 'main');
@@ -80,8 +81,9 @@ test('promote, list, diff and discard against a real repository', async () => {
   assert.equal(g(wt, 'rev-parse', 'HEAD'), g(repo, 'rev-parse', 'main'));
 });
 
-test('draftDiff names returns the published main commit', async () => {
+test('draftDiff names returns the published main commit', async (t) => {
   const base = mkdtempSync(join(tmpdir(), 'promo-main-'));
+  t.after(() => { rmSync(base, { recursive: true, force: true }); });
   const repo = join(base, 'mls-1');
   mkdirSync(repo, { recursive: true });
   g(repo, 'init', '-b', 'main');
@@ -102,8 +104,9 @@ test('draftDiff names returns the published main commit', async () => {
   assert.equal(readHistoryContent(1, 'a.txt', listed.main, wt), 'published\n');
 });
 
-test('fastForwardDraft and mergeMainIntoDraft against a real draft worktree', async () => {
+test('fastForwardDraft and mergeMainIntoDraft against a real draft worktree', async (t) => {
   const base = mkdtempSync(join(tmpdir(), 'sync-'));
+  t.after(() => { rmSync(base, { recursive: true, force: true }); });
   const repo = join(base, 'mls-1');
   mkdirSync(repo, { recursive: true });
   g(repo, 'init', '-b', 'main');
@@ -154,8 +157,9 @@ test('fastForwardDraft and mergeMainIntoDraft against a real draft worktree', as
   assert.equal(g(wt, 'rev-parse', 'HEAD'), headBefore);
 });
 
-test('fastForwardDraft lets untracked files through and still refuses a tracked change or a collision', async () => {
+test('fastForwardDraft lets untracked files through and still refuses a tracked change or a collision', async (t) => {
   const base = mkdtempSync(join(tmpdir(), 'sync-untracked-'));
+  t.after(() => { rmSync(base, { recursive: true, force: true }); });
   const repo = join(base, 'mls-1');
   mkdirSync(repo, { recursive: true });
   g(repo, 'init', '-b', 'main');
@@ -210,10 +214,11 @@ test('fastForwardDraft lets untracked files through and still refuses a tracked 
   assert.equal(readFileSync(loose, 'utf8'), 'loose\n');
 });
 
-test('restoreDraftPaths puts named paths back and drops a draft-only folder', async () => {
+test('restoreDraftPaths puts named paths back and drops a draft-only folder', async (t) => {
   const prev = process.env.CBE_COMMIT_ON_SAVE;
   process.env.CBE_COMMIT_ON_SAVE = 'always';
   const base = mkdtempSync(join(tmpdir(), 'restore-'));
+  t.after(() => { rmSync(base, { recursive: true, force: true }); });
   const repo = join(base, 'mls-1');
   mkdirSync(join(repo, 'l1', 'keep'), { recursive: true });
   mkdirSync(join(repo, 'l2', 'other'), { recursive: true });

@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequestContext } from '/_102034_/l1/server/layer_2_controllers/execBff.js';
@@ -19,16 +19,22 @@ import {
 const JPEG = Buffer.from('ffd8ffe000104a464946', 'hex').toString('base64');
 const JPEG_BYTES = Buffer.from('ffd8ffe000104a464946', 'hex');
 const DRAFT_SECRET = 'attachment-http-test-secret';
+let attachmentDir = '';
 
 test.beforeEach(() => {
   process.env.APP_ENV = 'development';
   process.env.RUNTIME_MODE = 'memory';
   process.env.PROJECT_ID = '102047';
-  process.env.ATTACHMENT_LOCAL_DIR = mkdtempSync(join(tmpdir(), 'att-'));
+  attachmentDir = mkdtempSync(join(tmpdir(), 'att-'));
+  process.env.ATTACHMENT_LOCAL_DIR = attachmentDir;
   delete process.env.AWS_ACCESS_KEY_ID;
   delete process.env.AWS_SECRET_ACCESS_KEY;
   delete process.env.S3_BUCKET;
   resetAttachmentStorage();
+});
+
+test.afterEach(() => {
+  rmSync(attachmentDir, { recursive: true, force: true });
 });
 
 function draftHeaders(email: string): Record<string, string> {

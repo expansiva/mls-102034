@@ -1,6 +1,6 @@
 /// <mls fileReference="_102034_/l1/server/layer_1_external/config/localTestConfig.test.ts" enhancement="_blank" />
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -245,8 +245,9 @@ test('missing file, relative path, bad mode, project and origin fail closed with
   assert.throws(() => loadLocalTestConfig(enabledEnv(), deps(JSON.stringify(shared))), /invalid|match/u);
 });
 
-test('presentation is accepted only when declared, and the cache ignores a later file edit', () => {
+test('presentation is accepted only when declared, and the cache ignores a later file edit', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'rt86-s1-'));
+  t.after(() => { rmSync(dir, { recursive: true, force: true }); });
   const file = join(dir, '102047.json');
   writeFileSync(file, JSON.stringify(manifest()));
   chmodSync(file, 0o600);
@@ -316,8 +317,9 @@ test('roleNames: absent means {}, a valid map is kept, a bad shape invalidates t
   }
 });
 
-test('with a project file the bench cmOrgId is the project organization; without one, the legacy id', () => {
+test('with a project file the bench cmOrgId is the project organization; without one, the legacy id', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'rt338-bench-'));
+  t.after(() => { rmSync(dir, { recursive: true, force: true }); });
   writeFileSync(join(dir, `${PROJECT}.json`), JSON.stringify({
     schema: 1,
     generatedAt: '2026-11-29T00:00:00Z',
@@ -330,7 +332,9 @@ test('with a project file the bench cmOrgId is the project organization; without
     assert.throws(() => loadLocalTestConfig(enabledEnv(), deps(JSON.stringify(manifest()))), LocalTestConfigError);
     const state = loadLocalTestConfig(enabledEnv(), deps(JSON.stringify(manifest({ cmOrgId: 'org-project' }))));
     assert.equal(state.enabled, true);
-    process.env.CBE_PROJECT_FILES_DIR = mkdtempSync(join(tmpdir(), 'rt338-bench-empty-'));
+    const empty = mkdtempSync(join(tmpdir(), 'rt338-bench-empty-'));
+    t.after(() => { rmSync(empty, { recursive: true, force: true }); });
+    process.env.CBE_PROJECT_FILES_DIR = empty;
     assert.equal(loadLocalTestConfig(enabledEnv(), deps(JSON.stringify(manifest()))).enabled, true);
     assert.throws(() => loadLocalTestConfig(enabledEnv(), deps(JSON.stringify(manifest({ cmOrgId: 'org-project' })))), LocalTestConfigError);
   } finally {

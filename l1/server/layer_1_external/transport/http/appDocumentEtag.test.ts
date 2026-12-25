@@ -1,7 +1,7 @@
 /// <mls fileReference="_102034_/l1/server/layer_1_external/transport/http/appDocumentEtag.test.ts" enhancement="_blank" />
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { initCbeLatestJson } from '/_102034_/l1/server/layer_1_external/cbe/cbeLatestJson.js';
@@ -15,6 +15,7 @@ function eTagOf(res: { headers: Record<string, unknown> }): string {
 
 async function withLatest<T>(content: string, run: (restart: (next: string) => void) => Promise<T>): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), 'rt183-'));
+  after(() => { rmSync(dir, { recursive: true, force: true }); });
   const saved = { dir: process.env.CBE_STATIC_DIR, url: process.env.CBE_LATEST_URL };
   process.env.CBE_STATIC_DIR = dir;
   process.env.CBE_LATEST_URL = 'http://127.0.0.1:1/latest.json'; // unreachable: only the disk copy counts

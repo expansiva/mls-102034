@@ -34,6 +34,8 @@ async function waitForFile(file: string): Promise<void> {
 
 test('exec ping reports promoting while a publish merge is in flight, and keeps it after the merge lands', async () => {
   const base = mkdtempSync(join(tmpdir(), 'cbe-ping-'));
+  // Something recreates the folder, empty, after the test ends: remove it again when the process leaves.
+  process.once('exit', () => { rmSync(base, { recursive: true, force: true }); });
   const holdReady = join(base, 'hold-ready');
   const holdGo = join(base, 'hold-go');
   const gitBin = realGit();

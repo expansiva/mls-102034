@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
@@ -89,6 +89,7 @@ void test('session organization is the project one', async (t) => {
   delete process.env.AUTH_JWT_ENABLED;
   t.after(() => {
     server.close();
+    rmSync(dir, { recursive: true, force: true });
     for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
     Object.assign(process.env, saved);
   });
@@ -226,8 +227,10 @@ void test('session organization is the project one', async (t) => {
     assert.equal(accepted.reason, 'ok');
   });
 
-  await t.test('without a project file: as before (token organization accepted, 409 asks for the choice)', async () => {
-    process.env.CBE_PROJECT_FILES_DIR = mkdtempSync(join(tmpdir(), 'rt338-empty-'));
+  await t.test('without a project file: as before (token organization accepted, 409 asks for the choice)', async (t) => {
+    const empty = mkdtempSync(join(tmpdir(), 'rt338-empty-'));
+    t.after(() => { rmSync(empty, { recursive: true, force: true }); });
+    process.env.CBE_PROJECT_FILES_DIR = empty;
     const token = await sign('user', { active_org: { id: OTHER_ORG } });
     const ok = await login({ access_token: token });
     assert.equal(ok.statusCode, 200);

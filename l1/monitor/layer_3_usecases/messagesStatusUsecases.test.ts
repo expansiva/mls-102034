@@ -1,7 +1,7 @@
 /// <mls fileReference="_102034_/l1/monitor/layer_3_usecases/messagesStatusUsecases.test.ts" enhancement="_blank" />
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createMessagesStatusHandler } from '/_102034_/l1/monitor/layer_2_controllers/messagesHandlers.js';
@@ -220,8 +220,9 @@ function localFetch(): typeof fetch {
   });
 }
 
-test('default pm2 reader uses the installed helper and does not spawn the pm2 cli', async () => {
+test('default pm2 reader uses the installed helper and does not spawn the pm2 cli', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'pm2-status-'));
+  t.after(() => { rmSync(root, { recursive: true, force: true }); });
   const libDir = join(root, 'lib');
   const binDir = join(root, 'bin');
   mkdirSync(libDir, { recursive: true });

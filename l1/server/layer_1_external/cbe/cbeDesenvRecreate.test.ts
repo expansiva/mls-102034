@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { draftSlugForUser, ensureDraftWorktree, readDraftOwner, writeDraftOwner } from '/_102034_/l1/server/layer_1_external/cbe/cbeDraft.js';
@@ -44,8 +44,9 @@ function captureWarn(): { lines: string[]; restore: () => void } {
   return { lines, restore: () => { console.warn = orig; } };
 }
 
-test('a draft with two commits off main and behind main is recreated from main', async () => {
+test('a draft with two commits off main and behind main is recreated from main', async (t) => {
   const base = mkdtempSync(join(tmpdir(), 'recreate-diverged-'));
+  t.after(() => { rmSync(base, { recursive: true, force: true }); });
   const repo = join(base, 'mls-1');
   mkdirSync(repo, { recursive: true });
   g(repo, 'init', '-b', 'main');
@@ -88,8 +89,9 @@ test('a draft with two commits off main and behind main is recreated from main',
   }
 });
 
-test('a draft with a tracked change is recreated equal to main', async () => {
+test('a draft with a tracked change is recreated equal to main', async (t) => {
   const base = mkdtempSync(join(tmpdir(), 'recreate-dirty-'));
+  t.after(() => { rmSync(base, { recursive: true, force: true }); });
   const repo = join(base, 'mls-1');
   mkdirSync(repo, { recursive: true });
   g(repo, 'init', '-b', 'main');

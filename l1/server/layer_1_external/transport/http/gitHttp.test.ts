@@ -1,7 +1,7 @@
 /// <mls fileReference="_102034_/l1/server/layer_1_external/transport/http/gitHttp.test.ts" enhancement="_blank" />
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -106,11 +106,12 @@ test('actorOf: pessoa é o e-mail; automação é service:<prefixo da chave> (gb
   assert.equal(actorOf({}), '');
 });
 
-test('findProjectRoot acha a raiz do mls-base a partir de uma release (o alias é symlink)', () => {
+test('findProjectRoot acha a raiz do mls-base a partir de uma release (o alias é symlink)', (t) => {
   // O defeito que uma VM de verdade mostrou: o pm2 sobe o app com cwd `<root>/current-<id>`, mas o
   // SO resolve o symlink e o cwd real é `<root>/releases/<id>`. Derivar `dirname(cwd)` dava
   // `<root>/releases`, e a rota respondia "não hospedado nesta VM" para um projeto que estava lá.
   const root = mkdtempSync(join(tmpdir(), 'mls-base-'));
+  t.after(() => { rmSync(root, { recursive: true, force: true }); });
   mkdirSync(join(root, 'releases', '20260903125859'), { recursive: true });
   mkdirSync(join(root, 'mls-102043', '.git'), { recursive: true });
 
