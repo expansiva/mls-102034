@@ -31,14 +31,25 @@ export interface RunningRelease {
 /** How far up to look — the compiled entrypoint sits ~8 levels under the release root. */
 const MAX_LEVELS = 12;
 
+/** The release.json paths `findRelease` looks at, nearest first: `startDir`, then each folder above it. */
+export function releaseCandidates(startDir: string): string[] {
+  const candidates: string[] = [];
+  let dir = startDir;
+  for (let level = 0; level < MAX_LEVELS; level += 1) {
+    candidates.push(join(dir, 'release.json'));
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return candidates;
+}
+
 /**
  * Nearest release.json at or above `startDir`, or null when there is none — a dev
  * checkout has no release layout, and that is not an error.
  */
 export function findRelease(startDir: string): RunningRelease | null {
-  let dir = startDir;
-  for (let level = 0; level < MAX_LEVELS; level += 1) {
-    const candidate = join(dir, 'release.json');
+  for (const candidate of releaseCandidates(startDir)) {
     if (existsSync(candidate)) {
       try {
         const parsed = JSON.parse(readFileSync(candidate, 'utf8')) as RunningRelease;
@@ -47,9 +58,6 @@ export function findRelease(startDir: string): RunningRelease | null {
         return null; // a corrupt stamp must not break the ping
       }
     }
-    const parent = dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
   }
   return null;
 }

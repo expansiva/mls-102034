@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { runsFromProjectCurrent } from '/_102034_/l1/server/layer_1_external/cbe/cbeCompiledLocal.js';
+import { releaseCandidates } from '/_102034_/l1/server/layer_1_external/cbe/cbeRelease.js';
 import { readDraftData, type DraftDataSourceName } from '/_102034_/l1/server/layer_1_external/cbe/draftDataSource.js';
 import { draftSourceRoot, parseDraftSlug } from '/_102034_/l1/server/layer_1_external/cbe/cbeDraft.js';
 import {
@@ -237,9 +238,14 @@ export function buildDenoArgs(base: string, slug: string, port: number, database
   // Deno checks the path as given and does not resolve links first (measured, 2.4.5): `/etc/collab` is a link to the data
   // disk, so the link path must be allowed for the read to pass. The real path is added for a Deno that does resolve.
   const projectFilesAllow = [...new Set([projectFilesDir, ...(existsSync(projectFilesDir) ? [realpathSync(projectFilesDir)] : [])])];
+  // The child looks for release.json from its folder up to the root (`findRelease`). Outside `base` Deno refuses that
+  // check instead of answering "absent", so each of those files is allowed: files only, never a folder. The child's cwd is
+  // resolved, hence the real path.
+  const releaseStart = existsSync(draftDir) ? realpathSync(draftDir) : draftDir;
+  const releaseFiles = releaseCandidates(releaseStart).filter((file) => !file.startsWith(join(base, '/')));
   return [
     'run',
-    `--allow-read=${base},${draftDir},${projectFilesAllow.join(',')}`,
+    `--allow-read=${[base, draftDir, ...releaseFiles, ...projectFilesAllow].join(',')}`,
     '--allow-env',
     `--allow-net=0.0.0.0:${port},127.0.0.1,${postgresHostPort(databaseUrl)}`,
     // networkInterfaces: the server. loadavg, systemMemoryInfo, cpus: `os.loadavg/freemem/totalmem/cpus` of the monitor collectors.

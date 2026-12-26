@@ -39,6 +39,7 @@ import {
   type DevSpawn,
   type DevSpawnOptions,
 } from '/_102034_/l1/server/layer_1_external/cbe/cbeDevProcess.js';
+import { releaseCandidates } from '/_102034_/l1/server/layer_1_external/cbe/cbeRelease.js';
 
 const IDLE_MS = 15 * 60 * 1000;
 const SLUG = 'team-102047';
@@ -196,6 +197,28 @@ test('the default appconfig path (OAuth client secrets) is outside every --allow
   }
 });
 
+test('dev --allow-read adds above the base only release.json files, never a folder', () => {
+  const previous = process.env.CBE_PROJECT_FILES_DIR;
+  process.env.CBE_PROJECT_FILES_DIR = '/x/projects';
+  try {
+    const base = '/x/apps/app102047/mls-base';
+    const allow = buildDenoArgs(base, SLUG, 4100, draftDatabaseUrl(PARENT_TEST_URL, SLUG, 102047))
+      .find((arg) => arg.startsWith('--allow-read='));
+    assert.ok(allow);
+    const added = allow.slice('--allow-read='.length).split(',')
+      .filter((path) => path !== base && path !== `${base}/drafts/${SLUG}` && path !== '/x/projects');
+    assert.deepEqual(added, [
+      '/x/apps/app102047/release.json',
+      '/x/apps/release.json',
+      '/x/release.json',
+      '/release.json',
+    ]);
+  } finally {
+    if (previous === undefined) delete process.env.CBE_PROJECT_FILES_DIR;
+    else process.env.CBE_PROJECT_FILES_DIR = previous;
+  }
+});
+
 test('dev --allow-read ends with CBE_PROJECT_FILES_DIR', () => {
   const previous = process.env.CBE_PROJECT_FILES_DIR;
   process.env.CBE_PROJECT_FILES_DIR = '/x/projects';
@@ -334,9 +357,11 @@ test('dev process: ensure, restart debounce, reapIdle', async (t) => {
       assert.deepEqual(calls[0].args, buildDenoArgs(base, SLUG, 4100, draftUrl));
       const projectFilesDir = process.env.CBE_PROJECT_FILES_DIR ?? '/etc/collab/projects';
       const projectFilesAllow = [...new Set([projectFilesDir, ...(existsSync(projectFilesDir) ? [realpathSync(projectFilesDir)] : [])])];
+      const releaseFiles = releaseCandidates(realpathSync(join(base, 'drafts', SLUG)))
+        .filter((file) => !file.startsWith(`${base}/`));
       assert.deepEqual(calls[0].args, [
         'run',
-        `--allow-read=${base},${join(base, 'drafts', SLUG)},${projectFilesAllow.join(',')}`,
+        `--allow-read=${[base, join(base, 'drafts', SLUG), ...releaseFiles, ...projectFilesAllow].join(',')}`,
         '--allow-env',
         '--allow-net=0.0.0.0:4100,127.0.0.1,127.0.0.1:5432',
         '--allow-sys=networkInterfaces,loadavg,systemMemoryInfo,cpus',

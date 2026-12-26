@@ -1,7 +1,7 @@
 /// <mls fileReference="_102034_/l1/server/layer_1_external/cbe/cbeDevProcessDeno.test.ts" enhancement="_blank" />
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -98,5 +98,50 @@ test('draft deno --allow-env has no list: boot calls isAlphaAllAuthorities and a
     if (previousSecrets === undefined) delete process.env.COLLAB_SECRETS_KEY_FILE;
     else process.env.COLLAB_SECRETS_KEY_FILE = previousSecrets;
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('draft deno looks for release.json above its base without a refusal, and reads nothing else there', () => {
+  assert.ok(DENO, 'deno not found (set DENO_BIN)');
+  const root = mkdtempSync(join(tmpdir(), 'cbe-rt406-'));
+  try {
+    const base = join(root, 'app', 'mls-base');
+    const draftDir = join(base, 'drafts', SLUG);
+    mkdirSync(draftDir, { recursive: true });
+    const configPath = join(draftDir, 'deno.json');
+    writeFileSync(configPath, '{ "unstable": ["sloppy-imports"] }\n');
+    const neighbor = join(root, 'app', 'secret.txt');
+    writeFileSync(neighbor, 'rt406\n');
+    const releaseModule = pathToFileURL(join(here, 'cbeRelease.ts')).href;
+    const entry = join(base, 'release.ts');
+    writeFileSync(entry, `
+const { getRunningRelease } = await import(${JSON.stringify(releaseModule)});
+let neighbor = 'read';
+try {
+  Deno.readTextFileSync(${JSON.stringify(neighbor)});
+} catch (error) {
+  neighbor = error instanceof Error ? error.name : 'error';
+}
+console.log('RT406 ' + JSON.stringify({ release: getRunningRelease(), neighbor }));
+`);
+    const args = buildDenoArgs(base, SLUG, PORT, DATABASE_URL);
+    const configAt = args.indexOf('--config');
+    assert.ok(configAt > 0);
+    args[configAt + 1] = configPath;
+    args[args.length - 1] = entry;
+    args.splice(configAt, 0, '--no-prompt');
+    const child = spawnSync(DENO, args, {
+      cwd: draftDir,
+      encoding: 'utf8',
+      env: { PATH: '/usr/bin:/bin:/usr/local/bin', DENO_DIR: join(root, 'deno-dir') },
+      timeout: 180_000,
+    });
+    const detail = [child.stderr, child.stdout, child.error?.message, child.signal].filter(Boolean).join('\n');
+    assert.equal(child.status, 0, detail);
+    const line = (child.stdout ?? '').split('\n').find((item) => item.startsWith('RT406 '));
+    assert.ok(line, detail);
+    assert.deepEqual(JSON.parse(line.slice('RT406 '.length)), { release: null, neighbor: 'NotCapable' });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
