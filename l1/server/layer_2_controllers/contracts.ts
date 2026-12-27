@@ -73,6 +73,11 @@ export interface BffRequest {
     activeCompanyId?: string;
     activeUnitId?: string;
     workspaceId?: string;
+    /**
+     * Language of the screen at the moment of the request (`pt-BR`). It only picks text, never a permission; absent when
+     * there is no screen, and the default is the module's.
+     */
+    language?: string;
     telemetry?: BffRequestTelemetryEvent[];
   };
 }
@@ -293,6 +298,11 @@ export interface RequestContext {
     actorType?: 'user' | 'agent' | 'system';
     /** The connection call that caused this request, when one did (set only for a `message` request). */
     connection?: BffConnectionMeta;
+    /**
+     * Language of the screen at the moment of the request (`pt-BR`). It only picks text, never a permission; absent when
+     * there is no screen, and the default is the module's.
+     */
+    language?: string;
   };
 }
 

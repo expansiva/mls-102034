@@ -148,6 +148,13 @@ export function trustedVia(meta: BffRequest['meta']): 'nora' | undefined {
   return meta?.source === 'message' && meta.via === 'nora' ? 'nora' : undefined;
 }
 
+const LANGUAGE_TAG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/u;
+
+/** The language the screen says, when it has the shape of a tag; anything else counts as not said, never as an error. */
+function screenLanguage(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length <= 35 && LANGUAGE_TAG.test(value) ? value : undefined;
+}
+
 export function normalizeRequest(request: BffRequest): BffRequest {
   if (!request || typeof request !== 'object') {
     throw new AppError('INVALID_REQUEST', 'Request must be an object', 400);
@@ -182,6 +189,7 @@ export function normalizeRequest(request: BffRequest): BffRequest {
       activeCompanyId: request.meta?.activeCompanyId,
       activeUnitId: request.meta?.activeUnitId,
       workspaceId: request.meta?.workspaceId,
+      language: screenLanguage(request.meta?.language),
     },
   };
 }
@@ -346,6 +354,8 @@ export async function execBff(
         // Like `via`: a server-side caller says it, the browser never does.
         ...(trustedActorType(normalizedRequest.meta) ? { actorType: trustedActorType(normalizedRequest.meta) } : {}),
         ...(normalizedRequest.meta?.source === 'message' && normalizedRequest.meta.connection ? { connection: normalizedRequest.meta.connection } : {}),
+        // Picks text only, so any origin may say it.
+        ...(normalizedRequest.meta?.language ? { language: normalizedRequest.meta.language } : {}),
       },
     };
     handlerCtx.mdm = createMdmFacade(handlerCtx);

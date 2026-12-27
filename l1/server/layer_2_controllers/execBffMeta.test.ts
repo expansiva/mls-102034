@@ -165,6 +165,27 @@ test('connectionServe through the real entry: the route marked `serves` reads wh
   assert.equal(seen.requestMeta.userId, 'connection:cm');
 });
 
+test('the language of the screen reaches the route in requestMeta, by http and by message', async () => {
+  for (const seen of [await viaHttp({ language: 'pt-BR' }), await viaMessage({ language: 'pt-BR' })]) {
+    assert.equal(seen.data?.requestMeta?.language, 'pt-BR');
+  }
+});
+
+test('a language that is absent or malformed is not said: no key, no error, and nothing else changes', async () => {
+  const malformed: unknown[] = [undefined, 42, '', '__proto__', `pt-${'abcdefgh-'.repeat(4)}ab`, 'pt BR', ' pt-BR', '<pt>'];
+  for (const call of [viaHttp, viaMessage]) {
+    const plain = await call({ requestId: 'r-lang' });
+    for (const language of malformed) {
+      const seen = await call({ requestId: 'r-lang', ...(language === undefined ? {} : { language }) });
+      assert.equal('language' in (seen.data?.requestMeta ?? {}), false, `${String(language)} got through`);
+      assert.deepEqual(seen.data?.sessionContext, plain.data?.sessionContext);
+    }
+    const said = await call({ requestId: 'r-lang', language: 'pt-BR' });
+    assert.deepEqual(said.data?.sessionContext, plain.data?.sessionContext);
+  }
+  assert.deepEqual(createRequestContext().organization, ctx.organization);
+});
+
 /**
  * The class: every key of the `meta` of a request is either copied by `normalizeRequest` or listed here as left out on purpose, with
  * the reason. The record type makes a new key fail the compile until it is put in one of the two; the test checks the claim.
@@ -190,6 +211,7 @@ const COPIED: Record<MetaKey, 'copied' | { leftOut: string }> = {
   activeCompanyId: 'copied',
   activeUnitId: 'copied',
   workspaceId: 'copied',
+  language: 'copied',
   telemetry: { leftOut: 'the monitor reads it from the raw request, validated event by event, after the routine ran' },
 };
 
@@ -197,7 +219,7 @@ test('every key of the meta of a request is copied by normalizeRequest or left o
   const sample: Record<MetaKey, unknown> = {
     requestId: 'r', userId: 'u', authToken: 't', verifiedUserId: 'vu', verifiedEmail: 've@example.test', verifiedAuthorities: ['m:a'], verifiedAuthoritiesOnly: true, traceId: 'tr',
     source: 'message', via: 'nora', actorType: 'agent', agentMdmId: 'm1', agentName: 'n', connection: CONNECTION, actorId: 'a', actorScope: ['m:a'],
-    activeCompanyId: 'c', activeUnitId: 'un', workspaceId: 'w', telemetry: [],
+    activeCompanyId: 'c', activeUnitId: 'un', workspaceId: 'w', language: 'pt-BR', telemetry: [],
   };
   const normalized = normalizeRequest({ routine: 'm.p.c', params: {}, meta: sample as BffRequest['meta'] }).meta as Record<string, unknown>;
   for (const key of Object.keys(COPIED) as MetaKey[]) {
