@@ -47,17 +47,6 @@ export type MdmProspectStatus =
   | 'Expired'        // TTL elapsed without qualification
   | 'Discarded';
 
-export type DocType =
-  | 'SSN'            // US Social Security Number
-  | 'EIN'            // US Employer Identification Number
-  | 'Passport'
-  | 'DriversLicense'
-  | 'NationalId'     // generic national ID for non-US countries
-  | 'CPF'            // Brazil individual
-  | 'CNPJ'           // Brazil company
-  | 'VAT'            // EU VAT number
-  | 'Other';
-
 export type RelationshipType =
   | 'Owns'           // person/company → asset
   | 'Employs'        // company → person
@@ -287,7 +276,7 @@ export const MdmEntity = {
     subtype:     { type: 'MdmSubtype',          sync: 'SYNC' },
     name:        { type: 'string',              sync: 'SYNC',  constraints: 'max 200 chars' },
     status:      { type: 'MdmStatus',           sync: 'SYNC' },
-    docType:     { type: 'DocType | null',       sync: 'SYNC',  required: false },
+    docType:     { type: 'string | null',       sync: 'SYNC',  required: false },
     docId: {
       type: 'string | null',
       sync: 'SYNC',
@@ -347,7 +336,7 @@ export const MdmProspect = {
     subtype:         { type: 'MdmSubtype' },
     name:            { type: 'string', constraints: 'max 200 chars' },
     status:          { type: 'MdmProspectStatus' },
-    docType:         { type: 'DocType | null', required: false },
+    docType:         { type: 'string | null', required: false },
     docId:           { type: 'string | null', required: false, description: 'No UNIQUE constraint. Duplicates allowed — resolved on promotion.' },
     countryCode:     { type: 'string', constraints: 'Default: US' },
     tags:            { type: 'string[]', required: false },

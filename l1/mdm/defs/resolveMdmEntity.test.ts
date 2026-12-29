@@ -236,12 +236,13 @@ test('(T3) Paciente resolves against the platform: branches, origin, tightened d
   assert.equal(child(identification, 'status').origin, 'derived');
   assert.ok(!view.details.some(node => (node.children ?? []).some(item => item.conflict)), 'no field shadows the platform');
 
-  // docType: platform, and tightened — the platform declares nine document types, the clinic one.
+  // docType: platform text with no list; the clinic keeps its own list.
   const docType = child(identification, 'docType');
   assert.equal(docType.origin, 'platform');
-  assert.equal(docType.tightened, true);
+  assert.equal(docType.tightened, undefined);
   assert.deepEqual(docType.values, [{ value: 'CPF', title: 'CPF' }]);
-  assert.equal((mdm.groups.identification.fields.docType.values ?? []).length, 9);
+  assert.equal(mdm.groups.identification.fields.docType.type, 'string');
+  assert.equal('values' in mdm.groups.identification.fields.docType, false);
   // `name` is not an enum, so it is not "tightened" by accident.
   assert.equal(child(identification, 'name').tightened, undefined);
 

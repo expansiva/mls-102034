@@ -73,3 +73,19 @@ test('update keeps, replaces or clears the number as asked', async () => {
   await update(owner.mdmId, { docId: '' });
   assert.equal(await storedDocId(ctx, owner.mdmId), null);
 });
+
+test('any document type is accepted, and its case tells people apart', async () => {
+  const ctx = newContext();
+  const create = (docType: string, docId: string) =>
+    ctx.mdm.entity.create({ details: { subtype: 'Person', name: 'Ana', tags: [], docType, docId } });
+
+  const rut = await create('RUT', '12.345.678-5');
+  assert.equal((await ctx.mdm.entity.findByDocument('RUT', '12.345.678-5'))?.mdmId, rut.mdmId);
+
+  const lower = await create('cpf', FORMATTED);
+  const upper = await create('CPF', FORMATTED);
+  assert.notEqual(upper.alreadyExists, true);
+  assert.notEqual(upper.mdmId, lower.mdmId);
+  assert.equal((await ctx.mdm.entity.findByDocument('cpf', FORMATTED))?.mdmId, lower.mdmId);
+  assert.equal((await ctx.mdm.entity.findByDocument('CPF', FORMATTED))?.mdmId, upper.mdmId);
+});

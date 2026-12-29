@@ -34,7 +34,6 @@ export const MdmRules = {
     scope: ['global'],
     acceptanceCriteria: [
       'countryCode defaults to "US" when not explicitly provided.',
-      'Document type validation (SSN, EIN, CPF, CNPJ, etc.) is gated on countryCode.',
       'Privacy consent is required only when countryCode is "BR" (LGPD) or an EU member state (GDPR).',
     ],
   },

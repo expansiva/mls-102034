@@ -263,10 +263,11 @@ test('closed sets match the identity contracts', () => {
   ]);
 });
 
-test('docType lists exactly mdm.docTypes', () => {
+test('docType is free text, with no platform list', () => {
   for (const id of ['locate.byDocument', 'register.createOrAttach']) {
-    assert.deepEqual(unionLiterals(paramOf(id, 'docType').type), [...mdm.docTypes], id);
+    assert.equal(paramOf(id, 'docType').type, 'string', id);
   }
+  assert.equal('docTypes' in mdm, false);
 });
 
 test('locate.users returns the page envelope the engine declares', () => {

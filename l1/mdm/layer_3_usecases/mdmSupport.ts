@@ -1,6 +1,5 @@
 /// <mls fileReference="_102034_/l1/mdm/layer_3_usecases/mdmSupport.ts" enhancement="_blank" />
 import type {
-  DocType,
   MdmProspectStatus,
   MdmStatus,
   MdmSubtype,
@@ -416,7 +415,7 @@ export function normalizeDetailInput(
     name,
     status: rawInput.status as MdmStatus | MdmProspectStatus,
     moduleTypes: normalizeStringList(rawInput.moduleTypes),
-    docType: (rawInput.docType as DocType | null | undefined) ?? null,
+    docType: (rawInput.docType as string | null | undefined) ?? null,
     countryCode,
     docId,
     promotionSource:

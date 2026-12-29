@@ -59,7 +59,7 @@ export const mdm = {
         "subtype": { "type": "enum", "required": true, "filledBy": "platform", "indexed": true, "values": ["Person", "Company", "ContactChannel", "Animal", "Product", "Service", "Location", "BankAccount", "Document", "AssetGeneric", "AssetVehicle", "AssetProperty", "AssetEquipment"], "description": "Which subtype this record is; it decides which subtype branch the document carries." },
         "name": { "type": "string", "required": true, "indexed": true, "maxLength": 200, "titles": { "pt-BR": "Nome", "en": "Name", "es": "Nombre" }, "description": "How a human recognises the record. The only text filter there is." },
         "status": { "type": "enum", "required": true, "filledBy": "platform", "indexed": true, "values": ["Active", "Inactive", "Merged", "Blocked"] },
-        "docType": { "type": "enum", "indexed": true, "values": ["SSN", "EIN", "Passport", "DriversLicense", "NationalId", "CPF", "CNPJ", "VAT", "Other"], "titles": { "pt-BR": "Tipo de documento", "en": "Document type", "es": "Tipo de documento" } },
+        "docType": { "type": "string", "indexed": true, "titles": { "pt-BR": "Tipo de documento", "en": "Document type", "es": "Tipo de documento" }, "description": "Any text, stored and compared exactly as the module sent it, upper and lower case included: the accepted types and how each one is written are module rules." },
         "docId": { "type": "string", "indexed": true, "titles": { "pt-BR": "Número do documento", "en": "Document number", "es": "Número de documento" }, "description": "The document number itself, stored and compared exactly as the module sent it: cleaning and validating it is a module rule. Unique with docType by design; the unique index does not exist yet, see knownDivergences." },
         "countryCode": { "type": "string", "required": true, "indexed": true, "maxLength": 2, "pattern": "^[A-Z]{2}$", "default": "US", "titles": { "pt-BR": "País", "en": "Country", "es": "País" }, "description": "ISO 3166-1 alpha-2. Says which country the document and the legal rules belong to." },
         "tags": { "type": "string", "collection": true, "required": true, "filledBy": "platform", "description": "Module roles, as <moduleId>.<Entity>. Written by attachRole; this is how a module says the record is one of its own. A column with no index." },
@@ -355,14 +355,14 @@ export const mdm = {
   "signatures": {
     "read.byId": { "params": [{ "name": "mdmId", "type": "string" }], "returns": "Row | null" },
     "locate.byName": { "params": [{ "name": "name", "type": "string" }], "returns": "Row[]" },
-    "locate.byDocument": { "params": [{ "name": "docType", "type": "\"SSN\" | \"EIN\" | \"Passport\" | \"DriversLicense\" | \"NationalId\" | \"CPF\" | \"CNPJ\" | \"VAT\" | \"Other\"" }, { "name": "docId", "type": "string" }], "returns": "Row | null" },
+    "locate.byDocument": { "params": [{ "name": "docType", "type": "string" }, { "name": "docId", "type": "string" }], "returns": "Row | null" },
     "locate.byContact": { "params": [{ "name": "value", "type": "string" }], "returns": "Row | null" },
     "locate.byLogin": { "params": [{ "name": "email", "type": "string" }], "returns": "Row | null" },
     "locate.users": { "params": [{ "name": "name", "type": "string", "optional": true }, { "name": "status", "type": "\"Active\" | \"Inactive\" | \"Merged\" | \"Blocked\" | \"all\"", "optional": true, "default": "Active" }, { "name": "roleTag", "type": "string", "optional": true }, { "name": "roleTagMode", "type": "\"with\" | \"without\"", "optional": true }, { "name": "pageSize", "type": "number", "optional": true, "default": 20 }, { "name": "cursor", "type": "string", "optional": true }], "returns": "{ items: Row[]; nextCursor?: string }" },
     "locate.byTag": { "params": [{ "name": "tag", "type": "string", "boundBy": "role" }], "returns": "Row[]" },
     "locate.semantic": { "params": [{ "name": "text", "type": "string" }], "returns": "Row[]" },
     "locate.byDocumentField": { "params": [{ "name": "field", "type": "string" }], "returns": "Row[]" },
-    "register.createOrAttach": { "params": [{ "name": "name", "type": "string" }, { "name": "docType", "type": "\"SSN\" | \"EIN\" | \"Passport\" | \"DriversLicense\" | \"NationalId\" | \"CPF\" | \"CNPJ\" | \"VAT\" | \"Other\"" }, { "name": "docId", "type": "string" }], "returns": "Row" },
+    "register.createOrAttach": { "params": [{ "name": "name", "type": "string" }, { "name": "docType", "type": "string" }, { "name": "docId", "type": "string" }], "returns": "Row" },
     "register.asProspect": { "params": [{ "name": "name", "type": "string" }], "returns": "Row" },
     "edit.platformFields": { "params": [{ "name": "mdmId", "type": "string" }, { "name": "patch", "type": "PlatformPatch" }], "returns": "Row" },
     "edit.moduleNamespace": { "params": [{ "name": "mdmId", "type": "string" }, { "name": "patch", "type": "NamespacePatch" }], "returns": "Row" },
@@ -405,7 +405,6 @@ export const mdm = {
   },
 
   "statuses": ["Active", "Inactive", "Merged", "Blocked"],
-  "docTypes": ["SSN", "EIN", "Passport", "DriversLicense", "NationalId", "CPF", "CNPJ", "VAT", "Other"],
 
   "storage": {
     "indexTable": "mdm_documents_entities_index",

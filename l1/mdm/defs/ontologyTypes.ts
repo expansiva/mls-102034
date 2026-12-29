@@ -146,7 +146,6 @@ export interface MdmOntology {
   /** id → one sentence: what is always true · who enforces it · platform. */
   rules: Readonly<Record<string, string>>;
   statuses: readonly string[];
-  docTypes: readonly string[];
   storage: {
     indexTable: string;
     prospectIndexTable: string;

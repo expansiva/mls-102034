@@ -1,6 +1,5 @@
 /// <mls fileReference="_102034_/l1/mdm/module.ts" enhancement="_blank" />
 import type {
-  DocType,
   MdmProspectStatus,
   MdmStatus,
   MdmSubtype,
@@ -131,7 +130,7 @@ export interface BaseMdmDetailRecord {
   name: string;
   status: MdmStatus | MdmProspectStatus;
   moduleTypes?: string[];
-  docType?: DocType | null;
+  docType?: string | null;
   docId?: string | null;
   countryCode: string;
   tags: string[];
@@ -303,7 +302,7 @@ export type CreateableMdmDetailInput = {
   name: string;
   status: MdmStatus | MdmProspectStatus;
   moduleTypes?: string[];
-  docType?: DocType | null;
+  docType?: string | null;
   docId?: string | null;
   countryCode?: string;
   tags?: string[];
@@ -349,7 +348,7 @@ export interface MdmEntityIndexRecord {
   subtype: MdmSubtype;
   name: string;
   status: MdmStatus;
-  docType?: DocType | null;
+  docType?: string | null;
   docId?: string | null;
   countryCode: string;
   tags: string[];
@@ -365,7 +364,7 @@ export interface MdmProspectIndexRecord {
   subtype: MdmSubtype;
   name: string;
   status: MdmProspectStatus;
-  docType?: DocType | null;
+  docType?: string | null;
   docId?: string | null;
   countryCode: string;
   tags: string[];

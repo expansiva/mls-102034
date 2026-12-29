@@ -51,7 +51,6 @@ export interface Ns4Level1IndexArtifact {
   schemaVersion: typeof NS4_LEVEL1_SCHEMA_VERSION;
   level1SchemaVersion: typeof NS4_LEVEL1_SCHEMA_VERSION;
   subtypes: readonly Ns4Level1Subtype[];
-  docTypes: readonly string[];
   mdmStatuses: readonly string[];
   relationshipTypes: readonly Ns4Level1RelationshipRef[];
 }

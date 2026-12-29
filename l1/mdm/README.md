@@ -134,7 +134,7 @@ tables are audited by the platform is a pending platform decision, not something
 
 | what | where |
 |---|---|
-| catalogs (`MdmSubtype`, `DocType`, `RelationshipType`, statuses) and table shapes | `defs/ontology.ts` |
+| catalogs (`MdmSubtype`, `RelationshipType`, statuses) and table shapes | `defs/ontology.ts` |
 | **platform catalog** (layers, visibility, identity/login, roles, services with use-for/not-for, lookup costs, invariants) — data the agents read | `l4/ontology/platform.defs.ts` |
 | level-1 artifact types (`Ns4Level1EntityArtifact`, `MdmPlatformCatalogArtifact`) | `defs/level1Types.ts` |
 | record types (`BaseMdmDetailRecord`, `PersonDetailRecord`, …, `MdmTagRecord`, params) | `module.ts` |
