@@ -5,7 +5,9 @@ import { createPostgresDataRuntime } from '/_102034_/l1/mdm/layer_1_external/dat
 import { getMdmPgPool, getSharedPgPool } from '/_102034_/l1/server/layer_1_external/data/postgres/pg.js';
 import { MdmDocumentRemoteRuntimeDynamo } from '/_102034_/l1/mdm/layer_1_external/data/dynamodb/MdmDocumentRemoteRuntimeDynamo.js';
 import { MdmRelationshipRemoteRuntimeDynamo } from '/_102034_/l1/mdm/layer_1_external/data/dynamodb/MdmRelationshipRemoteRuntimeDynamo.js';
+import { randomUUID } from 'node:crypto';
 import { buildEntityIndex, buildProspectIndex } from '/_102034_/l1/mdm/layer_3_usecases/mdmSupport.js';
+import { syncContactTags, type ContactTagWriter } from '/_102034_/l1/mdm/layer_3_usecases/contactTags.js';
 import { MdmDocumentEntity } from '/_102034_/l1/mdm/layer_3_usecases/internal/MdmDocumentStore.js';
 import type {
   MdmDetailRecord,
@@ -43,6 +45,7 @@ export class RestoreFromDynamoUsecase {
 
       await trx.mdmEntityIndex.delete({ where: { mdmId: details.mdmId } });
       await trx.mdmEntityIndex.insert({ record: buildEntityIndex(details) });
+      await syncContactTags(trx, restoreContactWriter(), details);
     });
   }
 
@@ -91,4 +94,13 @@ export class RestoreFromDynamoUsecase {
     }
     return relationships.length;
   }
+}
+
+function restoreContactWriter(): ContactTagWriter {
+  return {
+    newId: () => randomUUID(),
+    nowIso: () => new Date().toISOString(),
+    actorId: 'system',
+    actorType: 'system',
+  };
 }

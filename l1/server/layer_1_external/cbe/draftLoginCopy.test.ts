@@ -155,6 +155,7 @@ function rawDocument(): Record<string, unknown> {
 
 function sqlFrom(tables: {
   tag?: Record<string, unknown>[];
+  contactTag?: Record<string, unknown>[];
   index?: Record<string, unknown>[];
   document?: Record<string, unknown>[];
   relationship?: Record<string, unknown>[];
@@ -164,7 +165,10 @@ function sqlFrom(tables: {
   return {
     async query<T extends Record<string, unknown> = Record<string, unknown>>(text: string) {
       const line = text.replace(/\s+/gu, ' ');
-      if (line.includes('FROM "mdm_tag"')) return { rows: (tables.tag ?? []) as T[] };
+      if (line.includes('FROM "mdm_tag"')) {
+        if (line.includes('lower(tag)')) return { rows: (tables.tag ?? []) as T[] };
+        return { rows: (tables.contactTag ?? []) as T[] };
+      }
       if (line.includes('FROM "mdm_relationship"')) return { rows: (tables.relationship ?? []) as T[] };
       if (line.includes('FROM "mdm_kv"')) return { rows: (tables.kv ?? []) as T[] };
       if (line.includes('FROM "mdm_documents"')) return { rows: (tables.document ?? []) as T[] };
@@ -203,6 +207,54 @@ test('plan copies a person whose countryCode is empty text and refuses a null co
       return true;
     },
   );
+});
+
+test('plan copies contact tags of the copied records', async () => {
+  const contact = {
+    id: 'tag-mail',
+    entityType: 'MdmEntity',
+    entityId: PERSON,
+    tag: 'ada@mail.com',
+    namespace: 'contact',
+    module: 'mdm',
+    createdBy: 'app',
+    createdByType: 'system',
+    createdAt: '2026-11-11T00:00:00.000Z',
+  };
+  const companyContact = { ...contact, id: 'tag-co', entityId: PROD_COMPANY, tag: 'co@mail.com' };
+  const loadedRows = await loadDraftLogin(
+    sqlFrom({
+      tag: [rawLogin()],
+      contactTag: [contact, companyContact],
+      index: [
+        rawIndex(''),
+        { ...rawIndex(''), mdmId: PARTNER, subtype: 'Company', name: 'Partner' },
+      ],
+      document: [rawDocument(), { mdmId: PARTNER, version: 1, details: { subtype: 'Company', name: 'Partner' } }],
+      relationship: [{
+        id: 'rel-partner',
+        fromId: PERSON,
+        toId: PARTNER,
+        type: 'MemberOf',
+        role: null,
+        metadata: {},
+        isBidirectional: false,
+        validFrom: '2026-01-01',
+        validTo: null,
+        status: 'Active',
+        createdAt: '2026-11-11T00:00:00.000Z',
+        updatedAt: '2026-11-11T00:00:00.000Z',
+      }],
+    }),
+    sqlFrom({}),
+    EMAIL,
+    'en',
+  );
+  const plan = planDraftLoginCopy(loadedRows);
+  assert.deepEqual(plan.tags.map((row) => [row.entityId, row.namespace, row.tag]), [
+    [PERSON, 'login', EMAIL],
+    [PERSON, 'contact', 'ada@mail.com'],
+  ]);
 });
 
 test('plan copies the login, one hop, and reuses the boot company', () => {

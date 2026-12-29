@@ -44,8 +44,13 @@ import {
   type MigrationStep,
   type NextTable,
 } from '/_102034_/l1/server/layer_1_external/persistence/schemaMigrationPlan.js';
+import { randomUUID } from 'node:crypto';
 import { applySeedRows } from '/_102034_/l1/server/layer_1_external/persistence/seedApplier.js';
 import { selectEligibleSeedRows } from '/_102034_/l1/server/layer_1_external/persistence/seedPolicy.js';
+import { createPostgresDataRuntime } from '/_102034_/l1/mdm/layer_1_external/data/postgres/MdmDataRuntimePostgres.js';
+import { MdmDocumentEntity } from '/_102034_/l1/mdm/layer_3_usecases/internal/MdmDocumentStore.js';
+import { syncContactTags, type ContactTagWriter } from '/_102034_/l1/mdm/layer_3_usecases/contactTags.js';
+import type { MdmDetailRecord, MdmDocumentRecord } from '/_102034_/l1/mdm/module.js';
 
 const SCHEMA_MODULE_STATE_TABLE = '_schema_module_state';
 const SCHEMA_MIGRATIONS_TABLE = '_schema_migrations';
@@ -1173,6 +1178,95 @@ async function migrateModulesInPlace(
   return { orphans, createdTables, migrated };
 }
 
+function seedRowHasContact(row: Record<string, unknown>): boolean {
+  let details: unknown = row.details;
+  if (typeof details === 'string') {
+    try {
+      details = JSON.parse(details) as unknown;
+    } catch {
+      return false;
+    }
+  }
+  if (!details || typeof details !== 'object' || Array.isArray(details)) return false;
+  const contacts = (details as { contacts?: unknown }).contacts;
+  if (!Array.isArray(contacts)) return false;
+  return contacts.some((item) => {
+    if (!item || typeof item !== 'object') return false;
+    const type = (item as { type?: unknown }).type;
+    const value = (item as { value?: unknown }).value;
+    return typeof type === 'string' && type.length > 0 && typeof value === 'string' && value.length > 0;
+  });
+}
+
+function seedContactWriter(): ContactTagWriter {
+  return {
+    newId: () => randomUUID(),
+    nowIso: () => new Date().toISOString(),
+    actorId: 'system',
+    actorType: 'system',
+  };
+}
+
+/**
+ * After sample rows are applied, contact tags follow the document stored in the database.
+ * A later boot does not put back a tag from the sample when the stored contact was corrected.
+ * No sample with a contact means no read. A failing test sample warns and continues.
+ */
+export async function syncSeededContactTags(
+  pool: { query(sql: string, values?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }> },
+  definitions: ResolvedTableDefinition[],
+  input: { projectMode: (projectId: string) => ProjectMode; serverMode: ProjectMode },
+  apply: (detail: MdmDetailRecord) => Promise<void>,
+): Promise<void> {
+  const jobs: Array<{ tableName: string; mdmId: string; purpose: 'initial' | 'test' }> = [];
+  for (const definition of definitions) {
+    if (definition.repositoryName !== 'mdmDocumentCache' || !usesPostgres(definition)) continue;
+    const initialIds = new Set(
+      (definition.initialSeedRows ?? []).map((row) => row.mdmId).filter((id): id is string => typeof id === 'string'),
+    );
+    const eligible = selectEligibleSeedRows(definition, {
+      tableName: definition.tableName,
+      logicalTableName: definition.logicalTableName,
+      projectMode: input.projectMode(definition.projectId),
+      serverMode: input.serverMode,
+    });
+    for (const row of eligible) {
+      if (!seedRowHasContact(row)) continue;
+      const mdmId = row.mdmId;
+      if (typeof mdmId !== 'string' || mdmId === '') continue;
+      jobs.push({ tableName: definition.tableName, mdmId, purpose: initialIds.has(mdmId) ? 'initial' : 'test' });
+    }
+  }
+  if (jobs.length === 0) return;
+
+  for (const job of jobs) {
+    try {
+      const table = `"${job.tableName.replaceAll('"', '""')}"`;
+      const result = await pool.query(
+        `SELECT "mdmId", version, details FROM ${table} WHERE "mdmId" = $1`,
+        [job.mdmId],
+      );
+      const stored = result.rows[0];
+      if (!stored) {
+        throw new Error(`seeded document "${job.mdmId}" is not in ${job.tableName}`);
+      }
+      const version = typeof stored.version === 'number' ? stored.version : Number(stored.version);
+      const document: MdmDocumentRecord = {
+        mdmId: job.mdmId,
+        version: Number.isInteger(version) ? version : 0,
+        details: stored.details as MdmDocumentRecord['details'],
+      };
+      await apply(MdmDocumentEntity.parseDetails(document));
+    } catch (error) {
+      if (job.purpose === 'initial') throw error;
+      console.warn(
+        `[schemaBootstrap] test contact tags failed for "${job.mdmId}":`,
+        error instanceof Error ? error.message : error,
+      );
+    }
+  }
+}
+
 export async function bootstrapSchema(
   env: AppEnv,
   input?: {
@@ -1311,6 +1405,13 @@ export async function bootstrapSchema(
   console.info(
     `[bootstrapSchema] seed applied (plan ${plan.mode}): initial inserted ${seedCounts.initialInserted}, conflicts ${seedCounts.initialConflicts}, test inserted ${seedCounts.testInserted}`,
   );
+  const contactRuntime = createPostgresDataRuntime(env, pool);
+  await syncSeededContactTags(pool, definitions, {
+    projectMode: readProjectMode,
+    serverMode: readProjectMode(env.projectId),
+  }, async (detail) => {
+    await syncContactTags(contactRuntime, seedContactWriter(), detail);
+  });
 
   let dynamoTableCount = 0;
   if (input?.ensureDynamo !== false) {

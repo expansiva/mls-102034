@@ -13,6 +13,11 @@ import {
 } from '/_102034_/l1/server/layer_1_external/cbe/draftDataSource.js';
 import { assertLoginEmail } from '/_102034_/l1/mdm/layer_3_usecases/identityLogin.js';
 import { MDM_LOGIN_ENTITY_TYPE, MDM_LOGIN_NAMESPACE } from '/_102034_/l1/mdm/layer_3_usecases/identityUsecases.js';
+import {
+  CONTACT_TAG_ENTITY_TYPE,
+  CONTACT_TAG_MODULE,
+  CONTACT_TAG_NAMESPACE,
+} from '/_102034_/l1/mdm/layer_3_usecases/contactTags.js';
 import { MDM_ORGANIZATION_MODULE_ID } from '/_102034_/l1/mdm/module.js';
 
 const TEXT: Record<DraftDataLang, {
@@ -132,6 +137,7 @@ export interface DraftLoginLoaded {
   sourceReservations: readonly DraftLoginReservation[];
   draftReservations: readonly DraftLoginReservation[];
   draftIndexIds: ReadonlySet<string>;
+  contactTags?: readonly DraftLoginTagRow[];
 }
 
 export interface DraftLoginPlan {
@@ -401,8 +407,10 @@ export function planDraftLoginCopy(loaded: DraftLoginLoaded, lang: DraftDataLang
     documents.push(document);
   }
 
+  const copiedIds = new Set(documents.map((row) => row.mdmId));
+  const contactTags = (loaded.contactTags ?? []).filter((row) => copiedIds.has(row.entityId));
   return {
-    tags: [{ ...login, tag: loaded.email }],
+    tags: [{ ...login, tag: loaded.email }, ...contactTags],
     indexes,
     documents,
     relationships,
@@ -413,6 +421,10 @@ const SELECT_TAG = `SELECT "id", "entityType", "entityId", tag, namespace, modul
   FROM "mdm_tag"
   WHERE "entityType" = $1 AND lower(tag) = $2 AND module = $3 AND namespace = $4
   LIMIT 2`;
+
+const SELECT_CONTACT_TAGS = `SELECT "id", "entityType", "entityId", tag, namespace, module, "createdBy", "createdByType", "createdAt"
+  FROM "mdm_tag"
+  WHERE "entityType" = $1 AND module = $2 AND namespace = $3 AND "entityId" = ANY($4::text[])`;
 
 const SELECT_INDEX = `SELECT "mdmId", subtype, name, status, "docType", "docId", "countryCode", tags, "searchVector", "mergedInto", "dynamoPk", "createdAt", "updatedAt"
   FROM "mdm_documents_entities_index" WHERE "mdmId" = ANY($1::text[])`;
@@ -468,6 +480,7 @@ export async function loadDraftLogin(from: Sql, to: Sql, email: string, lang: Dr
       sourceReservations: [],
       draftReservations: [],
       draftIndexIds: new Set(),
+      contactTags: [],
     };
   }
 
@@ -484,6 +497,13 @@ export async function loadDraftLogin(from: Sql, to: Sql, email: string, lang: Dr
   }
   const indexes = await rowsById(from, SELECT_INDEX, sourceIds, (row) => indexFrom(row, lang));
   const documents = await rowsById(from, SELECT_DOCUMENT, sourceIds, (row) => documentFrom(row, lang));
+  const contactResult = await from.query(SELECT_CONTACT_TAGS, [
+    CONTACT_TAG_ENTITY_TYPE,
+    CONTACT_TAG_MODULE,
+    CONTACT_TAG_NAMESPACE,
+    sourceIds,
+  ]);
+  const contactTags = contactResult.rows.map((row) => tagFrom(row, lang));
   const draftIds = [...remap.values()];
   const draftIndexIds = new Set<string>();
   if (draftIds.length > 0) {
@@ -492,7 +512,7 @@ export async function loadDraftLogin(from: Sql, to: Sql, email: string, lang: Dr
       if (typeof row.mdmId === 'string') draftIndexIds.add(row.mdmId);
     }
   }
-  return { email, login, indexes, documents, relationships, sourceReservations, draftReservations, draftIndexIds };
+  return { email, login, indexes, documents, relationships, sourceReservations, draftReservations, draftIndexIds, contactTags };
 }
 
 function asCopyError(err: unknown, lang: DraftDataLang): DraftLoginCopyError {
