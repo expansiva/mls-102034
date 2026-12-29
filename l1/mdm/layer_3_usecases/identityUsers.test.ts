@@ -58,7 +58,7 @@ function detail(mdmId: string, name: string): PersonDetailRecord {
     countryCode: 'BR',
     tags: [],
     aliases: [],
-    contacts: [{ mdmId: `contact-${mdmId}`, title: 'mail', value: 'secret-contact' } as PersonDetailRecord['contacts'][number]],
+    contacts: [{ type: 'EMAIL', value: 'secret-contact' }],
     relationshipRefs: {},
     addresses: [],
     privacyConsent: { consentedAt: '2026-01-01', consentVersion: '1', channel: 'web' },
