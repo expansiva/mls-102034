@@ -76,7 +76,7 @@ export const mdm = {
         "moduleTypes": { "type": "string", "collection": true, "filledBy": "platform", "description": "The module roles again, kept for the engine and duplicating tags. Not a field for a reader; read tags." },
         "aliases": { "type": "string", "collection": true, "required": true, "description": "Other names the same subject answers to: trade name, maiden name, nickname." },
         "addresses": { "type": "object", "of": "Address", "collection": true, "required": true },
-        "contacts": { "type": "object", "of": "Contact", "collection": true, "description": "Phones, e-mails and other contacts of the record, stored whole by whoever changes it. The first item is the primary. The list belongs to the organization, and whoever saves it also returns the ones they do not know." },
+        "contacts": { "type": "object", "of": "Contact", "collection": true, "description": "Phones, e-mails and other ways to reach the record, stored whole by whoever changes it. The contact person of a company is not here: that is another Person, linked to the company. The first item is the primary. The list belongs to the organization, and whoever saves it also returns the ones they do not know." },
         "relationshipRefs": { "type": "object", "required": true, "filledBy": "platform", "description": "The compact keys the engine recomputes on every link and unlink. The key set is relationships[].compactKeys — it is not repeated here, and it is never written by hand." },
         "notes": { "type": "string", "maxLength": 1000 }
       }
