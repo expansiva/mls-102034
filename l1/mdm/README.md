@@ -13,7 +13,7 @@ Related: `defs/ontology.ts` (catalogs and table definitions, the source of truth
 
 One record per real-world thing: a person, a company, a product, a service, a place, an asset, an animal,
 a bank account, a document, a contact channel. `subtype` ∈ `MdmSubtype` (13 values, `defs/ontology.ts:25`).
-Status: `Active | Inactive | Merged | Blocked`. Records are never deleted (see §9).
+Status: `Active | Inactive | Merged | Blocked`. A module never deletes a record: it inactivates it (see §9).
 
 `details` has four layers; only the last one belongs to a module:
 
@@ -52,7 +52,8 @@ ctx.mdm.entity.findByDocument(docType, docId)      // permanent record by legal 
 ctx.mdm.entity.listByContact(value)               // owners of a phone or e-mail, by the contact index — see §7
 ctx.mdm.entity.create({ details })                  // dedups by document; returns alreadyExists
 ctx.mdm.entity.attachRole(mdmId, role, namespace?) // adds `<moduleId>.<role>` without duplicating; writes the caller namespace
-ctx.mdm.entity.update / inactivate / reactivate / delete(soft) / link / unlink
+ctx.mdm.entity.update / inactivate / reactivate / link / unlink
+ctx.mdm.entity.delete   // physical; only for data recovery and tests, never in a module
 ```
 
 `attachRole` refuses a tag for another module (`MDM_FOREIGN_NAMESPACE`). Writes use optimistic
@@ -120,7 +121,7 @@ tables are audited by the platform is a pending platform decision, not something
 
 ## 9. Invariants
 
-- **Never delete** a master record: `inactivate` / `reactivate`; `delete` is soft (`status`, `mergedInto`).
+- **A module never deletes** a master record: `inactivate` / `reactivate`. `delete` is physical and exists only for data recovery and tests.
 - **One document, one record** among permanent records; dedup on create; merge keeps `mergedInto`.
 - **A module writes only its namespace** (and `general` when promoted); identity and base are the
   organization's. Never store a login, a document or a contact in a module namespace.

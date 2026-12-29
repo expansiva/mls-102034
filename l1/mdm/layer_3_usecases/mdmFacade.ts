@@ -646,6 +646,7 @@ export class MdmEntity {
     return this.get({ mdmId: input.mdmId });
   }
 
+  /** Physical removal, only for data recovery and tests. A module never calls it: it uses `inactivate`. */
   public async delete(input: MdmEntityDeleteInput): Promise<MdmDeleteResult> {
     const entity = await this.get({ mdmId: input.mdmId });
     const storedDocument = await MdmDocumentEntity.get(this.ctx, input.mdmId);

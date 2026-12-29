@@ -272,7 +272,7 @@ export const mdmPlatformCatalog = {
     }
   ],
   "invariants": [
-    "a master record is never deleted: inactivate / reactivate; delete is soft (status, mergedInto)",
+    "a module never deletes a master record: inactivate / reactivate; delete is physical, only for data recovery and tests",
     "one legal document → one permanent record; dedup on create; merge keeps mergedInto",
     "a module writes only its namespace (and general when promoted)",
     "writes are versioned (version / expectedVersion)",

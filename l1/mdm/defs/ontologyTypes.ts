@@ -58,6 +58,8 @@ export interface MdmDefField {
   unique?: true;
   /** Backed by a real index today (a column of `identification` without it is a column with no index). */
   indexed?: true;
+  /** The table and namespace where the value is found. `{type}` is the sibling field. */
+  indexedIn?: string;
   /** Calculated when the row is read, never stored. */
   derived?: true;
   /**

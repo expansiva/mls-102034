@@ -196,7 +196,7 @@ The ontology already says so: rule `rule-document-shape-validated` is listed wit
 - `promoteToEntity` (`entityPersistence.ts:419-565`): dedup by `(docType, docId)` for Person/Company and `(contactType, value)` for ContactChannel;
   duplicate → `PendingMerge` + queue `mdm.pending-merge`; no duplicate → moves the index row, migrates relationships, **same `mdmId`**.
 - `mergeEntity` (`entityPersistence.ts:567-632`: loser `status: 'Merged'`, `mergedInto`) exists but is **not exported by the facade nor routed**.
-- `delete` (`mdmFacade.ts:649-711`) is physical; blocked by active relationships (`MDM_DELETE_BLOCKED_BY_RELATIONSHIPS` 409).
+- `delete` (`mdmFacade.ts:649-711`) is physical; blocked by active relationships (`MDM_DELETE_BLOCKED_BY_RELATIONSHIPS` 409). Only for data recovery and tests; a module uses `inactivate`.
 
 ## 9. Source of truth today — three copies, no binding
 
