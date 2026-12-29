@@ -35,7 +35,8 @@ import type {
   RecordDetailResponse,
   UpdateRecordParams,
 } from '/_102034_/l1/mdm/module.js';
-import { moduleConfig } from '/_102034_/l1/mdm/module.js';
+import { moduleConfig, type MdmDetailRecord } from '/_102034_/l1/mdm/module.js';
+import { contactTagWriter, syncContactTags } from '/_102034_/l1/mdm/layer_3_usecases/contactTags.js';
 
 function buildWriteBehindOutbox(
   ctx: RequestContext,
@@ -105,6 +106,14 @@ export async function enqueueRelationshipWriteBehind(
   });
 }
 
+function detailHasContact(detail: { contacts?: unknown[] | null }): boolean {
+  return Array.isArray(detail.contacts) && detail.contacts.length > 0;
+}
+
+function contactListChanged(before: MdmDetailRecord, after: MdmDetailRecord): boolean {
+  return JSON.stringify(before.contacts ?? []) !== JSON.stringify(after.contacts ?? []);
+}
+
 async function getExistingDuplicate(
   ctx: RequestContext,
   detail: ReturnType<typeof normalizeDetailInput>,
@@ -132,6 +141,9 @@ async function persistNewEntity(
     after: detail,
     afterPersist: async (runtime, state) => {
       await enqueueWriteBehind(ctx, runtime, state.document);
+      if (detailHasContact(state.after)) {
+        await syncContactTags(runtime, contactTagWriter(ctx), state.after);
+      }
     },
     meta: {
       module: 'mdm',
@@ -361,6 +373,9 @@ export async function updateEntity(
     },
     afterPersist: async (runtime, state) => {
       await enqueueWriteBehind(ctx, runtime, state.document);
+      if (contactListChanged(currentDetail, state.after)) {
+        await syncContactTags(runtime, contactTagWriter(ctx), state.after);
+      }
     },
   });
 
@@ -536,6 +551,9 @@ export async function promoteProspect(
         before: mdmProspectDef.getAuditSnapshot(detail, buildProspectIndex(detail)),
         after: mdmEntityDef.getAuditSnapshot(nextDetail, buildEntityIndex(nextDetail)),
       });
+      if (detailHasContact(nextDetail)) {
+        await syncContactTags(runtime, contactTagWriter(ctx), nextDetail);
+      }
     });
 
     return {
@@ -602,6 +620,7 @@ export async function mergeEntity(
         before: mdmEntityDef.getAuditSnapshot(loserDetail, buildEntityIndex(loserDetail)),
         after: mdmEntityDef.getAuditSnapshot(nextLoserDetail, buildEntityIndex(nextLoserDetail)),
       });
+      await syncContactTags(runtime, contactTagWriter(ctx), nextLoserDetail);
     });
 
     return {

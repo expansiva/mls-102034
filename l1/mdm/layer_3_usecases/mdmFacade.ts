@@ -29,6 +29,14 @@ import {
   MDM_ORGANIZATION_MODULE_ID,
 } from '/_102034_/l1/mdm/module.js';
 import {
+  CONTACT_TAG_ENTITY_TYPE,
+  CONTACT_TAG_MODULE,
+  CONTACT_TAG_NAMESPACE,
+  contactTagKey,
+  contactTagWriter,
+  syncContactTags,
+} from '/_102034_/l1/mdm/layer_3_usecases/contactTags.js';
+import {
   isMdmComputedDetailKey,
   isMdmPlatformDetailKey,
 } from '/_102034_/l1/mdm/defs/platformDetailKeys.js';
@@ -532,6 +540,35 @@ export class MdmEntity {
     return this.get({ mdmId: index.mdmId });
   }
 
+  public async listByContact(value: string): Promise<MdmEntityReadResult[]> {
+    const key = contactTagKey(value);
+    if (!key) return [];
+    const rows = await this.ctx.data.mdmTag.findMany({
+      where: {
+        entityType: CONTACT_TAG_ENTITY_TYPE,
+        tag: key,
+        module: CONTACT_TAG_MODULE,
+        namespace: CONTACT_TAG_NAMESPACE,
+      },
+    });
+    const ids = [...new Set(
+      rows
+        .filter(row => row.module === CONTACT_TAG_MODULE && row.namespace === CONTACT_TAG_NAMESPACE)
+        .map(row => row.entityId),
+    )].sort();
+    if (ids.length === 0) return [];
+    const entities = await new MdmCollection(this.ctx).getMany({ mdmIds: ids });
+    return entities
+      .filter(entity => entity.details.status !== 'Merged')
+      .filter(entity => (entity.details.contacts ?? []).some(item =>
+        typeof item.type === 'string'
+        && item.type.length > 0
+        && typeof item.value === 'string'
+        && contactTagKey(item.value) === key,
+      ))
+      .sort((left, right) => left.mdmId < right.mdmId ? -1 : left.mdmId > right.mdmId ? 1 : 0);
+  }
+
   /**
    * Create-or-attach: add tag `<moduleId>.<role>` without duplicating, and optionally write the
    * caller module's namespace. Role may be the entity id (`Cliente`) or the canonical tag.
@@ -645,6 +682,7 @@ export class MdmEntity {
         }
         await runtime.mdmEntityIndex.delete({ where: { mdmId: input.mdmId } });
         await runtime.mdmDocument.delete({ mdmId: input.mdmId });
+        await syncContactTags(runtime, contactTagWriter(this.ctx), { ...storedDetails, contacts: [] });
         await AuditLogService.record(this.ctx, runtime, {
           entityType: 'MdmEntity',
           entityId: input.mdmId,
