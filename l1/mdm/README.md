@@ -81,14 +81,15 @@ responsible for that person", "this company supplies that product"). `GuardianOf
 | the person you talk to at a company | another person | a `Person` record of its own, linked to the company |
 
 The contact person has a name, and phones and e-mails of its own, so it never goes inside `contacts` of the company.
-There is no link type named "contact person": use the one that says what the person is to the company, with the
-function in `role`, which is free text.
+There is no link type named "contact person": use the one that says what the person is to the company. `role` is one of the
+values the catalog lists for that type (`relationships` in `l4/ontology/mdm.defs.ts`): the engine stores any text, but the
+check of a module ontology refuses a value outside the list. What the person answers for goes in `metadata`, which is free.
 
 ```ts
 // Ana works for Acme and answers for purchases.
-await ctx.mdm.entity.link({ fromId: acmeId, toId: anaId, type: 'Employs', role: 'purchasing contact' });
+await ctx.mdm.entity.link({ fromId: acmeId, toId: anaId, type: 'Employs', role: 'employee', metadata: { role: 'purchasing contact' } });
 // Not an employee: from the person to the company.
-await ctx.mdm.entity.link({ fromId: anaId, toId: acmeId, type: 'AssignedTo', role: 'purchasing contact' });
+await ctx.mdm.entity.link({ fromId: anaId, toId: acmeId, type: 'AssignedTo', role: 'member', metadata: { role: 'purchasing contact' } });
 ```
 
 The number of the switchboard goes in `contacts` of the company; the mobile of Ana goes in `contacts` of Ana.
