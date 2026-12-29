@@ -42,6 +42,17 @@ export interface ContactValue {
   type: string;
   value: string;
   label?: string | null;
+  mdmId?: undefined;
+  title?: undefined;
+}
+
+/** Legacy contact still written by modules that link a ContactChannel. */
+export interface ContactSummaryValue {
+  mdmId: string;
+  title: string;
+  type?: undefined;
+  value?: undefined;
+  label?: undefined;
 }
 
 export type CompanyKind =
@@ -136,7 +147,7 @@ export interface BaseMdmDetailRecord {
   countryCode: string;
   tags: string[];
   aliases: string[];
-  contacts: ContactValue[];
+  contacts: Array<ContactValue | ContactSummaryValue>;
   relationshipRefs: CompactRelationshipRefs;
   addresses: AddressValue[];
   mergedInto?: string | null;
@@ -308,7 +319,7 @@ export type CreateableMdmDetailInput = {
   countryCode?: string;
   tags?: string[];
   aliases?: string[];
-  contacts?: ContactValue[];
+  contacts?: Array<ContactValue | ContactSummaryValue>;
   relationshipRefs?: CompactRelationshipRefs;
   addresses?: AddressValue[];
   mergedInto?: string | null;

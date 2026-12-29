@@ -10,6 +10,7 @@ import type {
   CompactRelationshipRefKey,
   CompactRelationshipRefs,
   CompanyKind,
+  ContactSummaryValue,
   ContactValue,
   CreateRecordParams,
   MdmDetailRecord,
@@ -376,7 +377,11 @@ function applyRegistrationMarker(detail: MdmDetailRecord, draft: boolean): void 
   }
 }
 
-export function readIncomingContacts(raw: unknown): ContactValue[] {
+function hasOwn(record: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
+export function readIncomingContacts(raw: unknown): Array<ContactValue | ContactSummaryValue> {
   if (!Array.isArray(raw)) {
     throw new AppError('VALIDATION_ERROR', 'contacts must be a list', 400, { field: 'contacts' });
   }
@@ -386,6 +391,21 @@ export function readIncomingContacts(raw: unknown): ContactValue[] {
       throw new AppError('VALIDATION_ERROR', 'contact must be an object', 400, { field: at });
     }
     const record = item as Record<string, unknown>;
+    const legacy = !hasOwn(record, 'type') && !hasOwn(record, 'value');
+    if (legacy) {
+      if (
+        hasOwn(record, 'label')
+        || typeof record.mdmId !== 'string'
+        || typeof record.title !== 'string'
+      ) {
+        throw new AppError('VALIDATION_ERROR', 'contact is incomplete', 400, { field: at });
+      }
+      const stored: ContactSummaryValue = { mdmId: record.mdmId, title: record.title };
+      return stored;
+    }
+    if (hasOwn(record, 'mdmId') || hasOwn(record, 'title')) {
+      throw new AppError('VALIDATION_ERROR', 'contact mixes the two shapes', 400, { field: at });
+    }
     if (typeof record.type !== 'string' || record.type.length === 0) {
       throw new AppError('VALIDATION_ERROR', 'contact type is required', 400, { field: `${at}.type` });
     }
@@ -394,11 +414,11 @@ export function readIncomingContacts(raw: unknown): ContactValue[] {
         field: `${at}.value`,
       });
     }
-    if (Object.prototype.hasOwnProperty.call(record, 'label') && record.label !== null && typeof record.label !== 'string') {
+    if (hasOwn(record, 'label') && record.label !== null && typeof record.label !== 'string') {
       throw new AppError('VALIDATION_ERROR', 'contact label must be text or null', 400, { field: `${at}.label` });
     }
     const contact: ContactValue = { type: record.type, value: record.value };
-    if (Object.prototype.hasOwnProperty.call(record, 'label')) {
+    if (hasOwn(record, 'label')) {
       contact.label = record.label as string | null;
     }
     return contact;
@@ -513,9 +533,11 @@ export function normalizeDetailInput(
   mutableDetail.value = value ?? undefined;
   mutableDetail.tags = Array.isArray(rawInput.tags) ? [...(rawInput.tags as string[])] : [];
   mutableDetail.aliases = Array.isArray(rawInput.aliases) ? [...(rawInput.aliases as string[])] : [];
-  mutableDetail.contacts = Object.prototype.hasOwnProperty.call(rawInput, 'contacts')
-    ? readIncomingContacts(rawInput.contacts)
-    : [];
+  mutableDetail.contacts = !Object.prototype.hasOwnProperty.call(rawInput, 'contacts') || rawInput.contacts === undefined
+    ? []
+    : rawInput.contacts === null
+      ? []
+      : readIncomingContacts(rawInput.contacts);
   mutableDetail.relationshipRefs = normalizeRelationshipRefs(
     (rawInput.relationshipRefs as CompactRelationshipRefs | undefined) ?? undefined,
   );
@@ -570,7 +592,9 @@ export function applyPatchToDetail(
     ) ?? undefined,
     updatedAt: ctx.clock.nowIso(),
   };
-  if (Object.prototype.hasOwnProperty.call(patchRecord, 'contacts')) {
+  if (!Object.prototype.hasOwnProperty.call(patchRecord, 'contacts') || patchRecord.contacts === undefined) {
+    nextDetail.contacts = currentDetail.contacts;
+  } else {
     nextDetail.contacts = patchRecord.contacts === null ? [] : readIncomingContacts(patchRecord.contacts);
   }
   nextDetail.relationshipRefs = normalizeRelationshipRefs(

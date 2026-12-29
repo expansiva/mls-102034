@@ -126,6 +126,83 @@ test('each refused contact names its position', async () => {
   assert.equal((await ctx.data.mdmEntityIndex.findMany({})).length, before);
 });
 
+test('an old contact can be stored, joined with a new one, and removed', async () => {
+  const { ctx } = personCtx();
+  const old = { mdmId: 'ch-old', title: 'desk' };
+  const created = await ctx.mdm.entity.create({
+    details: { subtype: 'Person', name: 'Ana', tags: [], contacts: [old] },
+  });
+  assert.deepEqual(created.details.contacts, [old]);
+
+  const joined = await ctx.mdm.entity.update({
+    mdmId: created.mdmId,
+    expectedVersion: created.version,
+    patch: { contacts: [old, email] },
+  });
+  assert.deepEqual(joined.details.contacts, [old, email]);
+
+  const removed = await ctx.mdm.entity.update({
+    mdmId: created.mdmId,
+    expectedVersion: joined.version,
+    patch: { contacts: [email] },
+  });
+  assert.deepEqual(removed.details.contacts, [email]);
+});
+
+test('one list can hold an old contact and a new contact', async () => {
+  const { ctx } = personCtx();
+  const old = { mdmId: 'ch-old', title: 'desk' };
+  const created = await ctx.mdm.entity.create({
+    details: { subtype: 'Person', name: 'Ana', tags: [], contacts: [old, phone] },
+  });
+  assert.deepEqual(created.details.contacts, [old, phone]);
+});
+
+test('a mixed or incomplete old contact is refused at its position', async () => {
+  const { ctx } = personCtx();
+  const base = { subtype: 'Person', name: 'Ana', tags: [] };
+  await rejectField(
+    () => ctx.mdm.entity.create({
+      details: { ...base, contacts: [{ type: 'EMAIL', value: 'a@b.c', mdmId: 'ch', title: 'desk' }] },
+    } as never),
+    'contacts[0]',
+  );
+  await rejectField(
+    () => ctx.mdm.entity.create({
+      details: { ...base, contacts: [email, { mdmId: 'ch-old' }] },
+    } as never),
+    'contacts[1]',
+  );
+});
+
+test('undefined leaves contacts alone and null clears them, on create and on update', async () => {
+  const { ctx } = personCtx();
+  const absent = await ctx.mdm.entity.create({
+    details: { subtype: 'Person', name: 'Ana', tags: [], contacts: undefined },
+  });
+  assert.deepEqual(absent.details.contacts, []);
+  const clearedOnCreate = await ctx.mdm.entity.create({
+    details: { subtype: 'Person', name: 'Ana', tags: [], contacts: null } as never,
+  });
+  assert.deepEqual(clearedOnCreate.details.contacts, []);
+
+  const created = await ctx.mdm.entity.create({
+    details: { subtype: 'Person', name: 'Ana', tags: [], contacts: [phone] },
+  });
+  const kept = await ctx.mdm.entity.update({
+    mdmId: created.mdmId,
+    expectedVersion: created.version,
+    patch: { contacts: undefined },
+  });
+  assert.deepEqual(kept.details.contacts, [phone]);
+  const nulled = await ctx.mdm.entity.update({
+    mdmId: created.mdmId,
+    expectedVersion: kept.version,
+    patch: { contacts: null } as never,
+  });
+  assert.deepEqual(nulled.details.contacts, []);
+});
+
 test('a person stored with the old contact shape can still change its name', async () => {
   const { runtime, ctx } = personCtx();
   const created = await ctx.mdm.entity.create({
