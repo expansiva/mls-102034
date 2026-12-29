@@ -124,7 +124,7 @@ test('byte order, folded name, literal punctuation, status, cursor and missing d
   assert.equal(active[1]!.documentMdmId, null);
   assert.equal(active[1]!.version, null);
   assert.equal(active[0]!.version, 3);
-  assert.deepEqual(active[0]!.contacts, [{ mdmId: 'contact-id-b', title: 'mail' }]);
+  assert.equal('contacts' in active[0]!, false);
   assert.deepEqual(active[0]!.loginTags, ['ana@ex.com']);
 
   const folded = await runtime.mdmIdentityUsers!.listPage(query({ status: 'all', foldedName: 'ana' }));

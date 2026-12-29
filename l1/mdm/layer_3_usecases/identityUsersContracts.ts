@@ -2,7 +2,6 @@
 import { createHash } from 'node:crypto';
 
 import { AppError } from '/_102034_/l1/server/layer_2_controllers/contracts.js';
-import type { ContactSummaryValue } from '/_102034_/l1/mdm/module.js';
 
 export type MdmUserStatus = 'Active' | 'Inactive' | 'Merged' | 'Blocked';
 export type MdmListUsersStatusFilter = MdmUserStatus | 'all';
@@ -27,7 +26,6 @@ export interface MdmUserSummary {
   kind: 'person' | 'agent';
   status: MdmUserStatus;
   tags: string[];
-  contacts: ContactSummaryValue[];
 }
 
 export interface MdmListUsersResult {
@@ -64,7 +62,6 @@ export interface MdmUserDirectoryRow {
   version: number | null;
   documentMdmId: string | null;
   documentSubtype: string | null;
-  contacts: unknown;
   loginTags: string[];
   /** The links of the person to an agent (`namespace 'agent'`); a person without login and with one is a member-agent. */
   agentTags: string[];

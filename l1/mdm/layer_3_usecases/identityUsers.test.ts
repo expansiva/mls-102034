@@ -9,7 +9,7 @@ import { listUsers } from '/_102034_/l1/mdm/layer_3_usecases/identityUsers.js';
 import { AppError, type RequestContext } from '/_102034_/l1/server/layer_2_controllers/contracts.js';
 import type { IDataRuntime } from '/_102034_/l1/server/layer_1_external/data/runtime.js';
 
-const SUMMARY_KEYS = ['mdmId', 'version', 'name', 'loginEmail', 'kind', 'status', 'tags', 'contacts'];
+const SUMMARY_KEYS = ['mdmId', 'version', 'name', 'loginEmail', 'kind', 'status', 'tags'];
 
 function ctxFor(data: IDataRuntime, moduleId: string): RequestContext {
   return { data, moduleId } as RequestContext;
@@ -115,7 +115,7 @@ test('default Active, explicit statuses, folded and literal name, role, and call
   assert.equal(active.nextCursor, null);
   assert.equal(active.items[0]!.loginEmail, 'ana@ex.com');
   assert.deepEqual(Object.keys(active.items[0]!).sort(), [...SUMMARY_KEYS].sort());
-  assert.deepEqual(active.items[0]!.contacts, [{ mdmId: 'contact-id-ana', title: 'mail' }]);
+  assert.equal(Object.hasOwn(active.items[0]!, 'contacts'), false);
   assert.equal(JSON.stringify(active).includes('privacyConsent'), false);
   assert.equal(JSON.stringify(active).includes('secret-contact'), false);
 
@@ -205,21 +205,17 @@ test('missing capability, incomplete document, bad login and reader failure stay
   await rejectCode(() => listUsers(ctxFor(runtime, 'mod'), org), 'VALIDATION_ERROR', 400);
 });
 
-test('a person with no stored contacts lists with an empty list; malformed contacts stay incomplete', async () => {
+test('a person with any contacts is listed without the field or the value', async () => {
   const runtime = createMemoryDataRuntime();
-  await runtime.mdmEntityIndex.insert({ record: person('id-sem', 'Sem Contato', 'Active', []) });
-  await runtime.mdmTag.insert({ record: loginTag('id-sem', 'sem@ex.com') });
-  const bare = detail('id-sem', 'Sem Contato') as unknown as Record<string, unknown>;
-  delete bare.contacts;
-  await runtime.mdmDocument.put({ record: { mdmId: 'id-sem', version: 1, details: bare as unknown as PersonDetailRecord } });
-  const listed = await listUsers(ctxFor(runtime, 'mod'));
-  assert.equal(listed.items.length, 1);
-  assert.deepEqual(listed.items[0]!.contacts, []);
-
-  await runtime.mdmEntityIndex.insert({ record: person('id-torto', 'Torto', 'Active', []) });
-  await runtime.mdmTag.insert({ record: loginTag('id-torto', 'torto@ex.com') });
+  await runtime.mdmEntityIndex.insert({ record: person('id-mail', 'Com Contato', 'Active', []) });
+  await runtime.mdmTag.insert({ record: loginTag('id-mail', 'mail@ex.com') });
+  const stored = detail('id-mail', 'Com Contato') as unknown as Record<string, unknown>;
+  stored.contacts = [{ type: 'EMAIL', value: 'secret-contact' }];
   await runtime.mdmDocument.put({
-    record: { mdmId: 'id-torto', version: 1, details: { ...bare, mdmId: 'id-torto', contacts: 'x' } as unknown as PersonDetailRecord },
+    record: { mdmId: 'id-mail', version: 1, details: stored as unknown as PersonDetailRecord },
   });
-  await rejectCode(() => listUsers(ctxFor(runtime, 'mod'), { name: 'Torto' }), 'MDM_USER_DIRECTORY_INCOMPLETE', 503);
+  const listed = await listUsers(ctxFor(runtime, 'mod'));
+  assert.deepEqual(listed.items.map((item) => item.mdmId), ['id-mail']);
+  assert.equal(Object.hasOwn(listed.items[0]!, 'contacts'), false);
+  assert.equal(JSON.stringify(listed).includes('secret-contact'), false);
 });

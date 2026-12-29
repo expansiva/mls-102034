@@ -77,7 +77,6 @@ export function buildIdentityUsersPageSql(appEnv: AppEnv['appEnv'], query: MdmUs
   doc."version" AS "version",
   doc."mdmId" AS "documentMdmId",
   doc."details"->>'subtype' AS "documentSubtype",
-  doc."details"->'contacts' AS "contacts",
   COALESCE((
     SELECT array_agg(tag."tag")
     FROM ${tag} tag
@@ -118,7 +117,6 @@ function mapRow(raw: Record<string, unknown>): MdmUserDirectoryRow {
     version: version == null ? null : Number(version),
     documentMdmId: raw.documentMdmId == null ? null : String(raw.documentMdmId),
     documentSubtype: raw.documentSubtype == null ? null : String(raw.documentSubtype),
-    contacts: raw.contacts ?? null,
     loginTags: asStringArray(raw.loginTags),
     agentTags: asStringArray(raw.agentTags),
   };

@@ -247,7 +247,7 @@ test('postgres directory matches the fixed page, transaction and schema boundari
     assert.deepEqual(alfa.items.map((item) => item.mdmId), EXPECTED_ALL);
     assert.equal(alfa.nextCursor, null);
     assert.equal(alfa.items[0]!.loginEmail, 'ana@ex.com');
-    assert.deepEqual(alfa.items[0]!.contacts, [{ mdmId: 'contact-u-01', title: 'mail' }]);
+    assert.equal(Object.hasOwn(alfa.items[0]!, 'contacts'), false);
     assert.equal(JSON.stringify(alfa).includes('privacyConsent'), false);
     assert.equal(JSON.stringify(alfa).includes('secret-contact'), false);
     assert.equal(JSON.stringify(alfa).includes('projectId'), false);

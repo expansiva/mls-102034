@@ -83,7 +83,6 @@ function rowOf(
     version: document ? document.version : null,
     documentMdmId: document ? document.mdmId : null,
     documentSubtype: details && typeof details.subtype === 'string' ? details.subtype : null,
-    contacts: details && 'contacts' in details ? details.contacts : null,
     loginTags: [...loginTags],
     agentTags: [...agentTags],
   };
