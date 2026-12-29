@@ -310,14 +310,14 @@ test('tdm transition takes the version that was read and the fields the flow wri
   });
 });
 
-test('the three catalogs hold 13, 9 and 33 signatures and 51 distinct ids', () => {
+test('the three catalogs hold 13, 9 and 32 signatures and 50 distinct ids', () => {
   assert.equal(Object.keys(tdm.signatures).length, 13);
   assert.equal(Object.keys(ddm.signatures).length, 9);
-  assert.equal(Object.keys(mdm.signatures).length, 33);
+  assert.equal(Object.keys(mdm.signatures).length, 32);
   const ids = new Set([
     ...Object.keys(tdm.signatures),
     ...Object.keys(ddm.signatures),
     ...Object.keys(mdm.signatures),
   ]);
-  assert.equal(ids.size, 51);
+  assert.equal(ids.size, 50);
 });

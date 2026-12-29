@@ -76,7 +76,7 @@ export const mdm = {
         "moduleTypes": { "type": "string", "collection": true, "filledBy": "platform", "description": "The module roles again, kept for the engine and duplicating tags. Not a field for a reader; read tags." },
         "aliases": { "type": "string", "collection": true, "required": true, "description": "Other names the same subject answers to: trade name, maiden name, nickname." },
         "addresses": { "type": "object", "of": "Address", "collection": true, "required": true },
-        "contacts": { "type": "object", "of": "ContactSummary", "collection": true, "required": true, "filledBy": "platform", "description": "Summary of the ContactChannel records linked by HasContact. A contact is a record, never a string on this one." },
+        "contacts": { "type": "object", "of": "Contact", "collection": true, "description": "Phones, e-mails and other contacts of the record, stored whole by whoever changes it. The first item is the primary. The list belongs to the organization, and whoever saves it also returns the ones they do not know." },
         "relationshipRefs": { "type": "object", "required": true, "filledBy": "platform", "description": "The compact keys the engine recomputes on every link and unlink. The key set is relationships[].compactKeys — it is not repeated here, and it is never written by hand." },
         "notes": { "type": "string", "maxLength": 1000 }
       }
@@ -121,9 +121,10 @@ export const mdm = {
       "revokedAt": { "type": "timestamp" },
       "notes": { "type": "string" }
     },
-    "ContactSummary": {
-      "mdmId": { "type": "uuid", "required": true, "description": "mdmId of the ContactChannel entity. Required for traceability and cross-module linking." },
-      "title": { "type": "string", "required": true, "description": "Human-readable label for this contact in the context of the parent entity. Examples: Work email, Mobile, Support line, Personal WhatsApp" }
+    "Contact": {
+      "type": { "type": "string", "required": true, "description": "Contact code. The codes come from the project list; the platform does not check a list here." },
+      "value": { "type": "string", "required": true, "maxLength": 254, "description": "The contact itself, stored as sent." },
+      "label": { "type": "string", "description": "Short label. Examples: Work email, Mobile, Support line." }
     }
   },
 
@@ -158,7 +159,7 @@ export const mdm = {
       "rules": ["rule-company-ein-unique-for-us", "rule-company-legal-name-required"]
     },
     "ContactChannel": {
-      "description": "A phone, e-mail or social handle as a record of its own, so it can be traced, verified and shared.",
+      "description": "Legacy. A new module writes base.contacts. A phone, e-mail or social handle kept as a record of its own.",
       "fields": {
         "contactType": { "type": "enum", "required": true, "values": ["Phone", "Email", "WhatsApp", "Instagram", "LinkedIn", "X", "Other"] },
         "value": { "type": "string", "required": true, "description": "The contact itself, stored unmasked." },
@@ -313,14 +314,14 @@ export const mdm = {
     { "type": "SubsidiaryOf", "title": "Subsidiary of", "description": "A company is a subsidiary of another · metadata: equityPct, type", "from": ["Company"], "to": ["Company"], "bidirectional": false, "roles": ["wholly-owned", "affiliate"], "compactKeys": { "from": ["parentCompanies"], "to": ["subsidiaries"] } },
     { "type": "LocatedAt", "title": "Located at", "description": "A person or a company sits at a property · metadata: locationType", "from": ["Person", "Company"], "to": ["AssetProperty"], "bidirectional": false, "roles": ["headquarters", "branch", "warehouse"], "compactKeys": { "from": ["locations"], "to": ["locatedEntities"] } },
     { "type": "Signed", "title": "Signed", "description": "A person or a company signed a document · metadata: role", "from": ["Person", "Company"], "to": ["Document"], "bidirectional": false, "roles": ["contractor", "client", "witness", "notary"], "compactKeys": { "from": ["documents"], "to": ["signedBy"] } },
-    { "type": "HasContact", "title": "Has contact", "description": "Any record owns a contact channel; this is what fills base.contacts · metadata: isPrimary", "from": ["Person", "Company", "Product", "Service", "Location", "AssetGeneric", "AssetVehicle", "AssetProperty", "AssetEquipment", "Animal", "BankAccount", "Document", "ContactChannel"], "to": ["ContactChannel"], "bidirectional": false, "roles": [], "compactKeys": { "from": ["contacts"], "to": ["contactOwners"] } }
+    { "type": "HasContact", "title": "Has contact", "description": "Legacy. A new module writes base.contacts. Any record owns a contact channel · metadata: isPrimary", "from": ["Person", "Company", "Product", "Service", "Location", "AssetGeneric", "AssetVehicle", "AssetProperty", "AssetEquipment", "Animal", "BankAccount", "Document", "ContactChannel"], "to": ["ContactChannel"], "bidirectional": false, "roles": [], "compactKeys": { "from": ["contacts"], "to": ["contactOwners"] } }
   ],
 
   "capabilities": {
     "read.byId": "Reads one record, or a handful at once, when the id is already known · get, getMany and hydrateMany over the index plus the document store, O(1) each · any screen that already holds the mdmId, and every list that has to fill in the records it points at · platform: ready",
     "locate.byName": "Finds records whose name contains the typed text, anywhere in the string · listByType narrows by subtype and status in the index table and then matches the name in memory; aliases are not consulted and there is no default page size · anyone looking a record up · platform: partial",
     "locate.byDocument": "Finds the single record that holds a national document (CPF, CNPJ, SSN, EIN) · findByDocument loads the index and filters in JS · whoever registers, to deduplicate before creating · platform: partial",
-    "locate.byContact": "Finds the contact channel (a ContactChannel record) of a phone, WhatsApp handle or e-mail; it returns the channel, not its owner — the record that owns it is in related('contactOwners') of the result · findByContact loads every ContactChannel record · whoever answers an inbound call or message · platform: partial",
+    "locate.byContact": "Finds the owners of a phone, WhatsApp handle or e-mail; it returns the owners, not the contact · listByContact reads the contact tag and checks the value on the record · whoever answers an inbound call or message · platform: ready",
     "locate.byLogin": "Finds the person behind a login e-mail · mdm_tag row with namespace login, partial unique index on (namespace, tag, module) · the session resolver · platform: ready",
     "locate.users": "Lists people who already have a platform login · ctx.mdm.identity.listUsers({ name?, status?, roleTag?, roleTagMode?, pageSize?, cursor? }) filters a folded literal name, status Active by default or Inactive, Merged, Blocked or all, and one role tag with or without that tag; pages of 1 to 100, default 20, ordered by mdmId in UTF-8 byte order and continued by nextCursor, which is navigation and not a snapshot · the MDM is the one shared by the organization and the VM, with no project filter · ctx.mdm.identity.getLoginEmail(mdmId) reads the login of one person · platform: ready, proved in memory and on PostgreSQL",
     "locate.byTag": "Finds every record carrying a given label — which is how a secondary key works here · mdm.tag.findByTag, over the index idx_mdm_tag_lookup on (entityType, tag, module); the `namespace` column keeps one key space apart from another, and the login e-mail of locate.byLogin is nothing but the namespace 'login' · a module that has to find a record by a code of its own, such as a chart or a badge number · platform: ready",
@@ -328,14 +329,13 @@ export const mdm = {
     "locate.byDocumentField": "Filters or sorts by something that lives only in the document, such as birth month, city or any module field · would need that field promoted to an index column, or a GIN index on details; for a key the module itself controls, locate.byTag already answers without any of that · marketing and reporting · platform: missing",
     "register.createOrAttach": "Creates the record when it does not exist and, either way, marks it with the module role · locate.byDocument, create when absent, then attachRole writes details[moduleId], the tag, the audit row and the recomputed compact refs · whoever registers · platform: ready",
     "register.asProspect": "Records an interested party who has no document yet, and promotes it later · prospect.create with promotionSource and ttlExpiresAt, then promoteToEntity keeping the same mdmId · reception and the public site · platform: ready",
-    "edit.platformFields": "Changes the name, document, addresses, consent and the other fields the platform owns · entity.update; touching an identification field also rewrites the index row · whoever maintains the record · platform: partial",
+    "edit.platformFields": "Changes the name, document, addresses, contacts, consent and the other fields the platform owns · entity.update; touching an identification field also rewrites the index row · whoever maintains the record · platform: partial",
     "edit.moduleNamespace": "Changes only details[moduleId], which is what this module knows about the record · attachRole or update carrying the module key; any other module key is refused · the module itself · platform: ready",
     "inactivate": "Takes the record out of use without deleting it · status Active to Inactive, and reactivate undoes it · whoever maintains the record · platform: partial",
     "merge": "Joins two records that are the same subject, the loser pointing at the winner · mergeEntity sets status Merged and mergedInto, but the facade neither exports nor routes it · an administrator · platform: missing",
     "delete": "Removes the record physically, and is refused while an active relationship exists · entity.delete, error MDM_DELETE_BLOCKED_BY_RELATIONSHIPS · an administrator · platform: ready",
     "link": "Creates a versioned relationship, with a role, between two permanent records · link(from, to, type, role); the engine recomputes the compact keys on both sides · whoever maintains the record · platform: ready",
     "unlink": "Closes a relationship while keeping its history · unlink sets status Inactive; the row is never deleted · whoever maintains the record · platform: ready",
-    "link.contact": "Adds a phone, WhatsApp handle or e-mail that belongs to this record · create a ContactChannel record and link it with HasContact; the engine fills relationshipRefs.contacts · whoever maintains the record · platform: ready",
     "listLinks": "Shows the related records, with their validity and role · relationship.list and relatedOfMany · the record screen · platform: ready",
     "attach.document": "Stores a photo, a scan or a signed document against the record, by category · upload to S3 or local disk, a row in mdm_attachment, presigned GET · whoever maintains the record · platform: partial · only when the request asks for a file",
     "comment": "Leaves a note on the record, with one level of reply and a 15-minute edit window · mdm_comment anchored by entityType, entityId and module · whoever maintains the record · platform: ready",
@@ -356,7 +356,7 @@ export const mdm = {
     "read.byId": { "params": [{ "name": "mdmId", "type": "string" }], "returns": "Row | null" },
     "locate.byName": { "params": [{ "name": "name", "type": "string" }], "returns": "Row[]" },
     "locate.byDocument": { "params": [{ "name": "docType", "type": "string" }, { "name": "docId", "type": "string" }], "returns": "Row | null" },
-    "locate.byContact": { "params": [{ "name": "value", "type": "string" }], "returns": "Row | null" },
+    "locate.byContact": { "params": [{ "name": "value", "type": "string" }], "returns": "Row[]" },
     "locate.byLogin": { "params": [{ "name": "email", "type": "string" }], "returns": "Row | null" },
     "locate.users": { "params": [{ "name": "name", "type": "string", "optional": true }, { "name": "status", "type": "\"Active\" | \"Inactive\" | \"Merged\" | \"Blocked\" | \"all\"", "optional": true, "default": "Active" }, { "name": "roleTag", "type": "string", "optional": true }, { "name": "roleTagMode", "type": "\"with\" | \"without\"", "optional": true }, { "name": "pageSize", "type": "number", "optional": true, "default": 20 }, { "name": "cursor", "type": "string", "optional": true }], "returns": "{ items: Row[]; nextCursor?: string }" },
     "locate.byTag": { "params": [{ "name": "tag", "type": "string", "boundBy": "role" }], "returns": "Row[]" },
@@ -371,7 +371,6 @@ export const mdm = {
     "delete": { "params": [{ "name": "mdmId", "type": "string" }], "returns": "void" },
     "link": { "params": [{ "name": "from", "type": "string" }, { "name": "to", "type": "string" }, { "name": "type", "type": "string" }, { "name": "role", "type": "string" }], "returns": "void" },
     "unlink": { "params": [{ "name": "from", "type": "string" }, { "name": "to", "type": "string" }], "returns": "void" },
-    "link.contact": { "params": [{ "name": "mdmId", "type": "string" }, { "name": "value", "type": "string" }], "returns": "Row" },
     "listLinks": { "params": [{ "name": "mdmId", "type": "string" }], "returns": "Row[]" },
     "attach.document": { "params": [{ "name": "mdmId", "type": "string" }, { "name": "category", "type": "string" }], "returns": "void" },
     "comment": { "params": [{ "name": "mdmId", "type": "string" }, { "name": "text", "type": "string" }], "returns": "void" },
@@ -417,10 +416,9 @@ export const mdm = {
 
   "knownDivergences": {
     "grouped-document": "The branches of this file are the target. The engine writes and reads a FLAT document today, so identification, base and the subtype branch are all one level.",
-    "contacts-written-from-input": "base.contacts is filled by the system from HasContact and the engine still writes it raw from the input, duplicating relationshipRefs.contacts.",
     "module-types-duplicates-tags": "base.moduleTypes and identification.tags carry the same module roles. tags is the one with a column; moduleTypes is kept for the engine and should disappear.",
     "doc-unique-missing": "UNIQUE(docType, docId) is promised in defs/ontology.ts and absent from persistence.ts, so the two uniqueness rules are only partly enforced.",
-    "privacy-consent-value": "PrivacyConsent (data) and PrivacyConsentValue (interface) declare different fields; the same is true of Address and ContactSummary.",
+    "privacy-consent-value": "PrivacyConsent (data) and PrivacyConsentValue (interface) declare different fields; the same is true of Address.",
     "compact-relationship-refs-count": "CompactRelationshipRefs has 22 keys in the data and 48 in the interface; the interface is the real one.",
     "search-vector-type": "searchVector is documented as tsvector and created as TEXT, compared literally, which is why locate.semantic is missing.",
     "relationship-documents-table": "Table mdm_relationship_documents is cited and does not exist.",

@@ -21,7 +21,7 @@
 export type MdmScalarKind =
   | 'string' | 'text' | 'integer' | 'number' | 'money' | 'boolean' | 'date' | 'timestamp' | 'uuid';
 
-export type MdmValueTypeName = 'Address' | 'GeoPoint' | 'PrivacyConsent' | 'ContactSummary';
+export type MdmValueTypeName = 'Address' | 'GeoPoint' | 'PrivacyConsent' | 'Contact';
 
 export type MdmSubtypeName =
   | 'Person' | 'Company' | 'ContactChannel' | 'Animal' | 'Product' | 'Service' | 'Location'

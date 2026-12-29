@@ -70,7 +70,7 @@ const maria: PersonRecord = {
       moduleTypes: [],
       aliases: [],
       addresses: [{ type: 'Residential', line1: 'Av. Paulista 100', countryCode: 'BR', isPrimary: true, geolocation: { lat: -23.5, lng: -46.6 } }],
-      contacts: [{ mdmId: '0000-mdmid-contact', title: 'Mobile' }],
+      contacts: [{ type: 'EMAIL', value: 'ana@mail.com', label: 'Mobile' }],
       relationshipRefs: {},
     },
     person: { birthDate: '1990-01-01' },
@@ -145,8 +145,8 @@ test('(d) the ontology declares the 13 subtypes, once each', () => {
 test('(e) the counts are the ones measured in ns5_37', () => {
   // 26 measured in ns5_37, plus the three the router exposes and the catalogue had missed
   // (`read.byId`, `locate.byTag`, `config.kv`), plus `register.self`, `accessRequest.read`
-  // and `accessRequest.resolve`, plus `locate.users` (rt108).
-  assert.equal(Object.keys(mdm.capabilities).length, 33, 'capabilities');
+  // and `accessRequest.resolve`, plus `locate.users` (rt108), minus `link.contact`.
+  assert.equal(Object.keys(mdm.capabilities).length, 32, 'capabilities');
   assert.equal(Object.keys(mdm.rules).length, 13, 'rules');
   assert.equal(mdm.relationships.length, 26, 'relationship types');
   assert.equal(new Set(mdm.relationships.map(item => item.type)).size, 26, 'duplicate relationship type');
@@ -195,8 +195,9 @@ test('engine extras stay out of the catalog and the flat document stays distinct
   for (const name of MDM_ENGINE_COMPAT_DETAIL_KEYS) {
     assert.equal(catalogFields.has(name), false, `${name} is not a universal or subtype input`);
   }
-  assert.equal(mdm.groups.base.fields.contacts.filledBy, 'platform');
-  assert.match(mdm.knownDivergences['contacts-written-from-input'], /filled by the system from HasContact/);
+  assert.equal('filledBy' in mdm.groups.base.fields.contacts, false);
+  assert.equal('required' in mdm.groups.base.fields.contacts, false);
+  assert.equal('contacts-written-from-input' in mdm.knownDivergences, false);
   assert.match(mdm.knownDivergences['grouped-document'], /target/);
   assert.match(mdm.knownDivergences['grouped-document'], /FLAT/);
   assert.match(mdm.knownDivergences['registration-draft'], /registrationDraft/);

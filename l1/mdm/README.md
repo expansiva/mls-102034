@@ -20,13 +20,13 @@ Status: `Active | Inactive | Merged | Blocked`. Records are never deleted (see �
 | layer | where | who owns it | examples |
 |---|---|---|---|
 | identification | index columns (`mdmId`, `subtype`, `name`, `status`, `docType`, `docId`, `countryCode`, `tags`) | platform | `docType: 'CPF'`, `docId` |
-| base | typed keys of the subtype inside the document | platform | `contacts[]`, `addresses[]`, `aliases[]`, `birthDate`, `legalName`, `sku`, `relationshipRefs` |
+| base | typed keys of the subtype inside the document | platform | `contacts[]` (`{ type, value, label? }`, first is primary), `addresses[]`, `aliases[]`, `birthDate`, `legalName`, `sku`, `relationshipRefs` |
 | `general` | document key `general` (`MdmGeneralNamespace`) | organization (schema in the solution registry, l4) | a field two modules promoted |
 | module namespace | document key `<moduleId>` | that module | `mensalidadesAcademia: { plano, dueDay }` |
 
 `general` is reserved: the engine keeps the key and does not filter it; field schema is not enforced here.
 `docType/docId` is the **national/legal document** and is `UNIQUE (docType, docId)` among permanent
-records (`MdmEntity`, `defs/ontology.ts:283`). Prospects may duplicate it until promotion.
+records (`MdmEntity`, `defs/ontology.ts:276`). Prospects may duplicate it until promotion.
 The number is stored and compared exactly as the module sent it; cleaning and validating it is a
 module rule.
 
@@ -49,7 +49,7 @@ Create-or-attach (`layer_3_usecases/mdmFacade.ts`):
 
 ```
 ctx.mdm.entity.findByDocument(docType, docId)      // permanent record by legal document
-ctx.mdm.entity.findByContact(contactType, value)   // by a ContactChannel value (e-mail, phone) — see §7 cost
+ctx.mdm.entity.listByContact(value)               // owners of a phone or e-mail, by the contact index — see §7
 ctx.mdm.entity.create({ details })                  // dedups by document; returns alreadyExists
 ctx.mdm.entity.attachRole(mdmId, role, namespace?) // adds `<moduleId>.<role>` without duplicating; writes the caller namespace
 ctx.mdm.entity.update / inactivate / reactivate / delete(soft) / link / unlink
@@ -60,7 +60,7 @@ concurrency: `update` takes `expectedVersion` and fails on a stale version.
 
 ## 4. Relationships between records
 
-`MdmRelationship` (`defs/ontology.ts:379`): `{ id, fromId, toId, type, role?, metadata?, isBidirectional,
+`MdmRelationship` (`defs/ontology.ts:372`): `{ id, fromId, toId, type, role?, metadata?, isBidirectional,
 validFrom, validTo, status }`, typed by the catalog `RelationshipType` (26 types: `Family`, `GuardianOf`,
 `CustomerOf`, `SupplierOf`, `Employs`, `MemberOf`, `Owns`, `LocatedAt`, `HasContact`, `Signed`…), versioned,
 Postgres as source of truth, plus compact keys on the record (`relationshipRefs.family`, `.guardians`,
@@ -72,7 +72,7 @@ responsible for that person", "this company supplies that product"). `GuardianOf
 
 ## 5. Tags as an index: many rows per record
 
-Besides `tags[]` on the record, the table `mdm_tag` (`persistence.ts:439`, `module.ts:476`) holds many
+Besides `tags[]` on the record, the table `mdm_tag` (`persistence.ts:439`, `module.ts:487`) holds many
 rows per entity: `{ entityType, entityId, tag, namespace, module, createdBy… }`, indexed by
 `(entityType, tag, module)`, `(entityType, namespace, module)`, `(module, tag)`, unique on
 `(entityType, entityId, tag, module)`. Usecases `addTag`, `removeTag`, `findTagsByEntity`, `findTagsByTag`
@@ -87,7 +87,7 @@ Facade: `ctx.mdm.identity.findByLogin` / `setLogin` / `invite` — see §11.
 
 ## 6. Prospects and promotion
 
-`MdmProspect` (`defs/ontology.ts:344`): transient records (`New | InProgress | PendingMerge | Promoted |
+`MdmProspect` (`defs/ontology.ts:337`): transient records (`New | InProgress | PendingMerge | Promoted |
 Expired | Discarded`, `ttlExpiresAt`, `promotionSource`), own index table, duplicates allowed.
 `ctx.mdm.prospect.create|get|update|listByType|promoteToEntity`; promotion dedups against permanent
 records (`PendingMerge` when a candidate exists) and migrates relationships.
@@ -99,11 +99,12 @@ records (`PendingMerge` when a candidate exists) and migrates relationships.
 | `get` / `getMany` / `hydrateMany` by `mdmId` | index + document store | O(1) per id |
 | `listByType(subtype, …)` | index table filter | indexed |
 | `findByDocument(docType, docId)` | `mdmEntityIndex.findMany()` then `.find` in JS (`MdmRecordStore.ts:34`) | **full scan** |
+| `listByContact(value)` | `mdm_tag` namespace `contact`, then the value is checked on the record (`mdmFacade.ts:543`) | indexed |
 | `findByContact(type, value)` | loads all `ContactChannel` records and their documents, compares in JS (`MdmRecordStore.ts:47`) | **full scan** |
 | `findTagsByTag(entityType, tag, module)` | `mdm_tag` indexed columns | indexed |
 
-Pending: column index for `(docType, docId)` and a contact index. Until then, do not build a per-request
-path on `findByDocument` / `findByContact`; use the tag table for identifiers that must be looked up often.
+Pending: column index for `(docType, docId)`. Do not build a per-request path on `findByDocument` or on
+`findByContact`. A phone or e-mail of the record is `listByContact`.
 
 ## 8. Other services on the record
 

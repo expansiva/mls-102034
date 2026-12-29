@@ -254,7 +254,7 @@ export const MdmRules = {
 
   rule_contact_value_unique_per_type: {
     kind: 'validation',
-    description: 'Within MdmEntity, the combination of (contactType, value) must be unique. The same phone number or email address cannot belong to two different ContactChannel entities.',
+    description: 'Legacy contact-channel format. Within MdmEntity, the combination of (contactType, value) must be unique. The same phone number or email address cannot belong to two different ContactChannel entities.',
     scope: ['MdmEntity'],
     entities: ['ContactChannel'],
     acceptanceCriteria: [

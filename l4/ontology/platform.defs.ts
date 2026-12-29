@@ -94,7 +94,7 @@ export const mdmPlatformCatalog = {
     "meaning": "kind: mdm in a module ontology = a role of that module over a level-1 subtype",
     "tag": "<moduleId>.<EntityId>",
     "createOrAttach": [
-      "findByDocument(docType, docId), or findByContact(type, value) and then its related('contactOwners')[0] — findByContact returns the channel, not the owner",
+      "findByDocument(docType, docId), or listByContact(value) — listByContact returns the owners, looked up by the contact index",
       "create({ details }) when absent — dedups by document, returns alreadyExists",
       "attachRole(mdmId, role, namespace?)"
     ],
@@ -267,8 +267,8 @@ export const mdmPlatformCatalog = {
       "cost": "full scan today — not for a per-request path"
     },
     {
-      "lookup": "findByContact(type, value)",
-      "cost": "full scan today — not for a per-request path"
+      "lookup": "listByContact(value)",
+      "cost": "indexed — mdm_tag namespace contact, then the value is checked on the record"
     }
   ],
   "invariants": [

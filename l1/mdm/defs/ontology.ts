@@ -170,27 +170,31 @@ export const PrivacyConsent = {
 } as const;
 
 // ---------------------------------------------------------------------------
-// ContactSummary — embedded type (slim reference only)
+// Contact — embedded type
 // ---------------------------------------------------------------------------
 
 /**
- * ContactSummary
- * Embedded inside every entity detail as part of contacts[].
- * Contains only mdmId + title — zero contact data inline.
- * Full contact data (channel type, value, verified status) lives in the ContactChannel entity document.
- * This ensures traceability without duplicating sensitive data.
+ * Contact
+ * Embedded inside every entity detail as contacts[].
+ * type and value are stored as sent. The first item is the primary.
+ * A legacy item is still { mdmId, title } and is not indexed.
  */
-export const ContactSummary = {
-  description: 'Slim reference to a ContactChannel entity. Embedded in the detail of any entity that has associated contacts.',
+export const Contact = {
+  description: 'A phone, e-mail or other contact stored on the record. The first item is the primary. Legacy items are { mdmId, title }.',
   fields: {
-    mdmId: {
-      type: 'string (uuid)',
-      description: 'mdmId of the ContactChannel entity. Required for traceability and cross-module linking.',
-    },
-    title: {
+    type: {
       type: 'string',
-      description: 'Human-readable label for this contact in the context of the parent entity.',
-      constraints: 'max 60 chars. Examples: Work email, Mobile, Support line, Personal WhatsApp',
+      description: 'Contact code. The codes come from the project list; the platform does not check a list.',
+    },
+    value: {
+      type: 'string',
+      description: 'The contact itself, stored as sent.',
+      constraints: 'max 254 chars',
+    },
+    label: {
+      type: 'string | null',
+      required: false,
+      description: 'Short label. Examples: Work email, Mobile.',
     },
   },
 } as const;
@@ -250,7 +254,7 @@ export const MdmDocument = {
     },
     details: {
       type: 'object (JSON document)',
-      description: 'Structured document containing all entity fields: subtype, name, addresses[], contacts[] (ContactSummary), relationshipRefs (CompactRelationshipRefs), optional module namespaced blocks such as compras, and all subtype-specific fields. Each module-owned namespaced block should stay compact, with a recommended ceiling of 50KB per module block. The async worker reads updatedAt from inside details to determine what needs syncing to PostgreSQL.',
+      description: 'Structured document containing all entity fields: subtype, name, addresses[], contacts[] (Contact), relationshipRefs (CompactRelationshipRefs), optional module namespaced blocks such as compras, and all subtype-specific fields. Each module-owned namespaced block should stay compact, with a recommended ceiling of 50KB per module block. The async worker reads updatedAt from inside details to determine what needs syncing to PostgreSQL.',
     },
   },
 } as const;
@@ -417,7 +421,7 @@ export const MdmProspectRelationship = {
 // Entity subtype details
 // Base fields present in every detail (all subtypes):
 //   mdmId, subtype, name, status, docType, docId, countryCode,
-//   tags, aliases, contacts (ContactSummary[]), relationshipRefs (CompactRelationshipRefs),
+//   tags, aliases, contacts (Contact[]), relationshipRefs (CompactRelationshipRefs),
 //   addresses (Address[]),
 //   mergedInto, createdAt, updatedAt
 // The fields below are additions specific to each subtype.
@@ -689,7 +693,7 @@ export const MdmOntology = {
   embeddedTypes: {
     Address,
     PrivacyConsent,
-    ContactSummary,
+    Contact,
     CompactRelationshipRefs,
   },
   relationships: RelationshipCatalog,
