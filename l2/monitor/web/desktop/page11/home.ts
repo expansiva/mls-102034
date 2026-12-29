@@ -23,6 +23,10 @@ import { loadMonitorHome } from '/_102034_/l2/monitor/web/shared/home.js';
 import { loadMonitorOperationsSummary } from '/_102034_/l2/monitor/web/shared/operations.js';
 import { loadMonitorPostgres } from '/_102034_/l2/monitor/web/shared/postgres.js';
 import {
+  groupPostgresDatabases,
+  postgresScreenAlreadyShowsDatabase,
+} from '/_102034_/l2/monitor/web/shared/postgresDatabases.js';
+import {
   averageRuntimeMetric,
   buildRuntimeMetricChart,
   latestRuntimeMetricSamples,
@@ -353,7 +357,6 @@ export class MonitorWebDesktopHomePage extends LitElement {
     architectureData: { state: true },
     postgresData: { state: true },
     dynamodbData: { state: true },
-    selectedDatabaseName: { state: true },
     postgresInspectData: { state: true },
     postgresDetailsData: { state: true },
     dynamoInspectData: { state: true },
@@ -388,7 +391,6 @@ export class MonitorWebDesktopHomePage extends LitElement {
   declare architectureData?: MonitorArchitectureResponse;
   declare postgresData?: MonitorPostgresResponse;
   declare dynamodbData?: MonitorDynamoResponse;
-  declare selectedDatabaseName?: string;
   declare postgresInspectData?: MonitorPostgresTableInspectResponse;
   declare postgresDetailsData?: MonitorPostgresTableDetailsResponse;
   declare dynamoInspectData?: MonitorDynamoTableInspectResponse;
@@ -677,7 +679,10 @@ export class MonitorWebDesktopHomePage extends LitElement {
 
     if (this.currentRoute.section === 'postgres' && this.currentRoute.kind === 'section') {
       this.routeError = undefined;
-      if (!forceRefresh && this.postgresData && this.selectedDatabaseName === this.currentRoute.databaseName) {
+      if (!forceRefresh && postgresScreenAlreadyShowsDatabase(
+        this.postgresData?.postgres.connection.currentDatabase,
+        this.currentRoute.databaseName,
+      )) {
         this.status = `Ready · ${getRouteLabel(this.currentRoute)}`;
         return;
       }
@@ -695,7 +700,6 @@ export class MonitorWebDesktopHomePage extends LitElement {
         return;
       }
       this.postgresData = response.data;
-      this.selectedDatabaseName = response.data.postgres.connection.currentDatabase;
       this.status = `Updated ${new Date(response.data.generatedAt).toLocaleTimeString('pt-BR')}`;
       traceLazy('loadActiveRoute.success', {
         route: 'postgres',
@@ -763,7 +767,6 @@ export class MonitorWebDesktopHomePage extends LitElement {
       }
       this.postgresInspectData = response.data;
       this.routeError = undefined;
-      this.selectedDatabaseName = response.data.databaseName;
       this.status = `Inspect updated ${new Date(response.data.generatedAt).toLocaleTimeString('pt-BR')}`;
       traceLazy('loadActiveRoute.success', {
         route: 'postgres.inspect',
@@ -792,7 +795,6 @@ export class MonitorWebDesktopHomePage extends LitElement {
       }
       this.postgresDetailsData = response.data;
       this.routeError = undefined;
-      this.selectedDatabaseName = response.data.databaseName;
       this.status = `Details updated ${new Date(response.data.generatedAt).toLocaleTimeString('pt-BR')}`;
       traceLazy('loadActiveRoute.success', {
         route: 'postgres.details',
@@ -997,14 +999,15 @@ export class MonitorWebDesktopHomePage extends LitElement {
     void this.navigate(route);
   }
 
-  private handleDatabaseChange(event: Event) {
-    const target = event.currentTarget as HTMLSelectElement | null;
-    this.selectedDatabaseName = target?.value || undefined;
-    void this.navigate({
-      section: 'postgres',
-      kind: 'section',
-      databaseName: this.selectedDatabaseName,
-    });
+  private async handleDatabaseClick(databaseName: string) {
+    const route = { section: 'postgres', kind: 'section', databaseName } as const;
+    if (this.postgresData?.postgres.connection.currentDatabase !== databaseName) {
+      await this.navigate(route);
+      return;
+    }
+    // After a failed switch the URL still names the other database.
+    await this.navigate(route, { replace: true, mode: 'silent' });
+    await this.refreshCurrentSection();
   }
 
   private handlePostgresInspectFilters(event: Event) {
@@ -1048,7 +1051,7 @@ export class MonitorWebDesktopHomePage extends LitElement {
 
   private renderBreadcrumb(route: MonitorRoute) {
     const sectionRoute = route.section === 'postgres'
-      ? { section: 'postgres', kind: 'section', databaseName: 'databaseName' in route ? route.databaseName : this.selectedDatabaseName } as const
+      ? { section: 'postgres', kind: 'section', databaseName: 'databaseName' in route ? route.databaseName : this.postgresData?.postgres.connection.currentDatabase } as const
       : route.section === 'dynamodb'
         ? { section: 'dynamodb', kind: 'section' } as const
         : route.section === 'operations'
@@ -1532,7 +1535,7 @@ export class MonitorWebDesktopHomePage extends LitElement {
     const baseRoute = {
       section: 'postgres' as const,
       tableName: table.tableName,
-      databaseName: this.selectedDatabaseName,
+      databaseName: this.postgresData?.postgres.connection.currentDatabase,
     };
     return html`
       <div class="font-medium text-slate-900">${table.tableName}</div>
@@ -1659,7 +1662,20 @@ export class MonitorWebDesktopHomePage extends LitElement {
     const data = this.postgresData?.postgres;
     const tables = data?.tables ?? [];
     const runtimeDatabase = data?.connection.runtimeDatabase;
-    const inspectingRuntimeDatabase = !runtimeDatabase || data?.connection.currentDatabase === runtimeDatabase;
+    const openDatabase = data?.connection.currentDatabase;
+    const inspectingRuntimeDatabase = !runtimeDatabase || openDatabase === runtimeDatabase;
+    const databaseGroups = groupPostgresDatabases(data?.connection.availableDatabases ?? [], runtimeDatabase);
+    const databaseButton = (databaseName: string) => {
+      const open = databaseName === openDatabase;
+      const tone = open
+        ? 'cursor-pointer rounded-full bg-aura-blue px-3 py-1 text-sm font-medium text-white hover:brightness-110'
+        : 'cursor-pointer rounded-full bg-slate-200 px-3 py-1 text-sm font-medium text-slate-700 hover:bg-slate-300';
+      return html`
+        <button type="button" class="${tone}" aria-pressed="${open ? 'true' : 'false'}" @click=${() => this.handleDatabaseClick(databaseName)}>
+          ${databaseName}${databaseName === runtimeDatabase ? ' · runtime' : ''}
+        </button>
+      `;
+    };
 
     return html`
       <section class="space-y-6">
@@ -1682,16 +1698,6 @@ export class MonitorWebDesktopHomePage extends LitElement {
               <h2 class="text-lg font-semibold text-slate-900">Connection scope</h2>
               <div class="mt-1 text-sm text-slate-500">${data?.connection.host ?? 'host'}:${data?.connection.port ?? 0}</div>
             </div>
-            <label class="flex items-center gap-3 rounded-full border border-slate-200 bg-slate-50 px-4 py-2 text-sm text-slate-700">
-              <span>Inspect database</span>
-              <select class="rounded-full border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900" @change=${(event: Event) => this.handleDatabaseChange(event)}>
-                ${(data?.connection.availableDatabases ?? []).map((databaseName) => html`
-                  <option value="${databaseName}" ?selected=${databaseName === this.selectedDatabaseName}>
-                    ${databaseName}${databaseName === runtimeDatabase ? ' (runtime)' : ''}
-                  </option>
-                `)}
-              </select>
-            </label>
           </div>
           ${inspectingRuntimeDatabase
             ? null
@@ -1710,12 +1716,16 @@ export class MonitorWebDesktopHomePage extends LitElement {
             <div class="rounded-2xl border border-slate-100 bg-slate-50 px-4 py-4">
               <div class="text-sm uppercase tracking-wide text-slate-500">Available databases</div>
               <div class="mt-3 flex flex-wrap gap-2">
-                ${(data?.connection.availableDatabases ?? []).map((databaseName) => html`
-                  <span class="${databaseName === data?.connection.currentDatabase ? 'rounded-full bg-aura-blue px-3 py-1 text-sm font-medium text-white' : 'rounded-full bg-slate-200 px-3 py-1 text-sm font-medium text-slate-700'}">
-                    ${databaseName}${databaseName === runtimeDatabase ? ' · runtime' : ''}
-                  </span>
-                `)}
+                ${databaseGroups.primary.map((databaseName) => databaseButton(databaseName))}
               </div>
+              ${databaseGroups.drafts.length > 0
+                ? html`
+                    <div class="mt-4 text-sm uppercase tracking-wide text-slate-500">Studio drafts</div>
+                    <div class="mt-3 flex flex-wrap gap-2">
+                      ${databaseGroups.drafts.map((databaseName) => databaseButton(databaseName))}
+                    </div>
+                  `
+                : null}
             </div>
           </div>
         </article>
