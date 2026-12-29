@@ -10,6 +10,7 @@ import type {
   CompactRelationshipRefKey,
   CompactRelationshipRefs,
   CompanyKind,
+  ContactValue,
   CreateRecordParams,
   MdmDetailRecord,
   MdmEntityIndexRecord,
@@ -375,6 +376,35 @@ function applyRegistrationMarker(detail: MdmDetailRecord, draft: boolean): void 
   }
 }
 
+export function readIncomingContacts(raw: unknown): ContactValue[] {
+  if (!Array.isArray(raw)) {
+    throw new AppError('VALIDATION_ERROR', 'contacts must be a list', 400, { field: 'contacts' });
+  }
+  return raw.map((item, index) => {
+    const at = `contacts[${index}]`;
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+      throw new AppError('VALIDATION_ERROR', 'contact must be an object', 400, { field: at });
+    }
+    const record = item as Record<string, unknown>;
+    if (typeof record.type !== 'string' || record.type.length === 0) {
+      throw new AppError('VALIDATION_ERROR', 'contact type is required', 400, { field: `${at}.type` });
+    }
+    if (typeof record.value !== 'string' || record.value.length === 0 || record.value.length > 254) {
+      throw new AppError('VALIDATION_ERROR', 'contact value is required and at most 254 characters', 400, {
+        field: `${at}.value`,
+      });
+    }
+    if (Object.prototype.hasOwnProperty.call(record, 'label') && record.label !== null && typeof record.label !== 'string') {
+      throw new AppError('VALIDATION_ERROR', 'contact label must be text or null', 400, { field: `${at}.label` });
+    }
+    const contact: ContactValue = { type: record.type, value: record.value };
+    if (Object.prototype.hasOwnProperty.call(record, 'label')) {
+      contact.label = record.label as string | null;
+    }
+    return contact;
+  });
+}
+
 export function normalizeContactValue(value?: string | null): string | null {
   if (!value) {
     return null;
@@ -483,8 +513,8 @@ export function normalizeDetailInput(
   mutableDetail.value = value ?? undefined;
   mutableDetail.tags = Array.isArray(rawInput.tags) ? [...(rawInput.tags as string[])] : [];
   mutableDetail.aliases = Array.isArray(rawInput.aliases) ? [...(rawInput.aliases as string[])] : [];
-  mutableDetail.contacts = Array.isArray(rawInput.contacts)
-    ? [...(rawInput.contacts as MdmDetailRecord['contacts'])]
+  mutableDetail.contacts = Object.prototype.hasOwnProperty.call(rawInput, 'contacts')
+    ? readIncomingContacts(rawInput.contacts)
     : [];
   mutableDetail.relationshipRefs = normalizeRelationshipRefs(
     (rawInput.relationshipRefs as CompactRelationshipRefs | undefined) ?? undefined,
@@ -540,6 +570,9 @@ export function applyPatchToDetail(
     ) ?? undefined,
     updatedAt: ctx.clock.nowIso(),
   };
+  if (Object.prototype.hasOwnProperty.call(patchRecord, 'contacts')) {
+    nextDetail.contacts = patchRecord.contacts === null ? [] : readIncomingContacts(patchRecord.contacts);
+  }
   nextDetail.relationshipRefs = normalizeRelationshipRefs(
     (patchRecord.relationshipRefs as CompactRelationshipRefs | undefined) ?? currentDetail.relationshipRefs,
   );

@@ -90,7 +90,7 @@ test('facade reads a person draft and a phone patch does not invent a country', 
     mdmId,
     expectedVersion: read.version,
     patch: {
-      contacts: [{ mdmId: 'ch-phone', title: '+15551212' }],
+      contacts: [{ type: 'PHONE', value: '+15551212' }],
       academia: { plan: 'monthly', phone: '+15551212' },
     },
   });
@@ -98,7 +98,7 @@ test('facade reads a person draft and a phone patch does not invent a country', 
   assert.equal(patched.details.countryCode, '');
   assert.equal(patched.details.registrationDraft, true);
   assert.equal(patched.details.name, '');
-  assert.equal((patched.details.contacts as { title: string }[])[0]?.title, '+15551212');
+  assert.equal((patched.details.contacts as { value: string }[])[0]?.value, '+15551212');
   const after = MdmDocumentEntity.parseDetails((await runtime.mdmDocument.getMany({ mdmIds: [mdmId] }))[0]!);
   assert.equal(after.countryCode, '');
   const indexAfter = await runtime.mdmEntityIndex.findOne({ where: { mdmId } });

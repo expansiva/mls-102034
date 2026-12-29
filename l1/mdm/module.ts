@@ -38,9 +38,10 @@ export interface PrivacyConsentValue {
   notes?: string | null;
 }
 
-export interface ContactSummaryValue {
-  mdmId: string;
-  title: string;
+export interface ContactValue {
+  type: string;
+  value: string;
+  label?: string | null;
 }
 
 export type CompanyKind =
@@ -135,7 +136,7 @@ export interface BaseMdmDetailRecord {
   countryCode: string;
   tags: string[];
   aliases: string[];
-  contacts: ContactSummaryValue[];
+  contacts: ContactValue[];
   relationshipRefs: CompactRelationshipRefs;
   addresses: AddressValue[];
   mergedInto?: string | null;
@@ -307,7 +308,7 @@ export type CreateableMdmDetailInput = {
   countryCode?: string;
   tags?: string[];
   aliases?: string[];
-  contacts?: ContactSummaryValue[];
+  contacts?: ContactValue[];
   relationshipRefs?: CompactRelationshipRefs;
   addresses?: AddressValue[];
   mergedInto?: string | null;
