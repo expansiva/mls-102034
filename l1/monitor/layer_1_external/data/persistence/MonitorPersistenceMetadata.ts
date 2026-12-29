@@ -1,10 +1,17 @@
 /// <mls fileReference="_102034_/l1/monitor/layer_1_external/data/persistence/MonitorPersistenceMetadata.ts" enhancement="_blank" />
 import type { AppEnv } from '/_102034_/l1/server/layer_1_external/config/env.js';
+import { sharedPgDatabaseName } from '/_102034_/l1/server/layer_1_external/data/postgres/pg.js';
 import {
   loadResolvedDynamoTableDefinitions,
   loadResolvedPostgresTableDefinitions,
   loadResolvedTableDefinitions,
 } from '/_102034_/l1/server/layer_1_external/persistence/registry.js';
+
+/** Database the app opens. Memory has no connection string, so it keeps the configured name. */
+export function monitorAppDatabaseName(env: AppEnv): string {
+  if (env.runtimeMode === 'postgres') return sharedPgDatabaseName(env);
+  return env.pgDatabase;
+}
 
 export interface MonitorTableMetadata {
   projectId: string;
@@ -45,7 +52,7 @@ export class MonitorPersistenceMetadata {
       repositoryName: definition.repositoryName,
       tableName: definition.tableName,
       logicalTableName: definition.logicalTableName,
-      runtimeDatabase: this.env.pgDatabase,
+      runtimeDatabase: monitorAppDatabaseName(this.env),
       description: definition.description,
       purpose: definition.purpose,
       storageProfile: definition.storageProfile,

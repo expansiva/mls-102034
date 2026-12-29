@@ -13,7 +13,7 @@ import {
   loadResolvedDynamoTableDefinitions,
   loadResolvedPostgresTableDefinitions,
 } from '/_102034_/l1/server/layer_1_external/persistence/registry.js';
-import { MonitorPersistenceMetadata } from '/_102034_/l1/monitor/layer_1_external/data/persistence/MonitorPersistenceMetadata.js';
+import { MonitorPersistenceMetadata, monitorAppDatabaseName } from '/_102034_/l1/monitor/layer_1_external/data/persistence/MonitorPersistenceMetadata.js';
 import type {
   MonitorBffExecutionAggregateMinuteRecord,
   MonitorBffExecutionLogRecord,
@@ -384,7 +384,7 @@ export class MonitorRuntimePostgres {
 
   private async listAvailableDatabases(): Promise<string[]> {
     if (this.env.runtimeMode !== 'postgres') {
-      return [this.env.pgDatabase];
+      return [monitorAppDatabaseName(this.env)];
     }
 
     const pool = getSharedPgPool(this.env);
@@ -431,7 +431,7 @@ export class MonitorRuntimePostgres {
 
   private async getPoolForDatabase(databaseName?: string) {
     const availableDatabases = await this.listAvailableDatabases();
-    const targetDatabase = databaseName ?? this.env.pgDatabase;
+    const targetDatabase = databaseName ?? monitorAppDatabaseName(this.env);
     if (!availableDatabases.includes(targetDatabase)) {
       throw new Error(`Database not available for monitor: ${targetDatabase}`);
     }
@@ -647,7 +647,7 @@ export class MonitorRuntimePostgres {
 
     if (this.env.runtimeMode !== 'postgres') {
       return {
-        databaseName: input.databaseName ?? this.env.pgDatabase,
+        databaseName: input.databaseName ?? monitorAppDatabaseName(this.env),
         tableName: input.tableName,
         logicalTableName: metadata?.logicalTableName ?? null,
         projectId: metadata?.projectId ?? null,
@@ -734,7 +734,7 @@ export class MonitorRuntimePostgres {
     const filters = normalizeInspectFilters(input.filters);
     if (this.env.runtimeMode !== 'postgres') {
       return {
-        databaseName: input.databaseName ?? this.env.pgDatabase,
+        databaseName: input.databaseName ?? monitorAppDatabaseName(this.env),
         tableName: input.tableName,
         description: metadata?.description ?? null,
         moduleId: metadata?.moduleId ?? null,
@@ -984,12 +984,12 @@ export class MonitorRuntimePostgres {
         connection: {
           host: this.env.pgHost,
           port: this.env.pgPort,
-          runtimeDatabase: this.env.pgDatabase,
-          currentDatabase: this.env.pgDatabase,
-          availableDatabases: [this.env.pgDatabase],
+          runtimeDatabase: monitorAppDatabaseName(this.env),
+          currentDatabase: monitorAppDatabaseName(this.env),
+          availableDatabases: [monitorAppDatabaseName(this.env)],
         },
         database: {
-          name: this.env.pgDatabase,
+          name: monitorAppDatabaseName(this.env),
           activeConnections: 0,
           activeConnectionsByState: {},
           maxConnections: 0,
@@ -1010,7 +1010,7 @@ export class MonitorRuntimePostgres {
     }
 
     const availableDatabases = await this.listAvailableDatabases();
-    const targetDatabase = input?.databaseName ?? this.env.pgDatabase;
+    const targetDatabase = input?.databaseName ?? monitorAppDatabaseName(this.env);
     if (!availableDatabases.includes(targetDatabase)) {
       throw new Error(`Database not available for monitor: ${targetDatabase}`);
     }
@@ -1111,7 +1111,7 @@ export class MonitorRuntimePostgres {
         connection: {
           host: this.env.pgHost,
           port: this.env.pgPort,
-          runtimeDatabase: this.env.pgDatabase,
+          runtimeDatabase: monitorAppDatabaseName(this.env),
           currentDatabase: database?.databaseName ?? targetDatabase,
           availableDatabases,
         },
@@ -1597,7 +1597,7 @@ export class MonitorRuntimePostgres {
     };
 
     const emptyPostgres: MonitorOperationsSummaryResponse['infra']['postgres'] = {
-      currentDatabase: this.env.pgDatabase,
+      currentDatabase: monitorAppDatabaseName(this.env),
       activeConnections: 0,
       waitingLocks: 0,
       cacheHitRate: null,
