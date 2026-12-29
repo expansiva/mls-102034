@@ -1,9 +1,9 @@
 {
   "entity": "Tag",
-  "description": "Free-form labels attached to any entity in any module. Enables flexible classification without schema changes — a purchasing team can tag POs as 'urgent' or 'capex', a CRM team can tag companies as 'vip' or 'at-risk'. Tags are lightweight, user-defined, and module-scoped. Modules never manage tag storage directly.",
+  "description": "Index from a value to a record: the data lives on the record and the tag only finds it. The namespace says which field the value comes from. Explained in l1/mdm/README.md, section 5.",
   "access": "write-via-routine-only",
   "routine": "Tag.add(ctx, input) / Tag.remove(ctx, input) / Tag.findByEntity(ctx, input) / Tag.findByTag(ctx, input)",
-  "consumers": "any module — tags appear on POs, suppliers, companies, invoices, or any other entity",
+  "consumers": "any module that finds a record by the value of a field",
   "fields": {
     "Id": {
       "type": "uuidv7",
@@ -23,12 +23,12 @@
     "Tag": {
       "type": "string",
       "required": true,
-      "constraints": "the label value. Lowercase, max 254 chars; a regular space is allowed (e.g. '+55 11 98812-4035', 'at-risk'). Tab, line break and other whitespace are refused. Normalized to lowercase on write by the routine"
+      "constraints": "the label value. Lowercase, max 254 chars; a regular space is allowed (e.g. '+55 11 98812-4035', 'drill-01'). Tab, line break and other whitespace are refused. Normalized to lowercase on write by the routine"
     },
     "Namespace": {
       "type": "string",
-      "required": false,
-      "constraints": "optional grouping for tags within a module, e.g. 'priority', 'category', 'risk'. Allows distinct tag domains on the same entity. Max 30 chars. Null means general-purpose tag"
+      "required": true,
+      "constraints": "which field the value comes from: 'login', 'agent' or Subtype.field, e.g. 'Product.sku'. Required to add and to find. Old rows may have it empty"
     },
     "Module": {
       "type": "string",
@@ -91,11 +91,12 @@
         "fields": [
           "EntityType",
           "EntityId",
+          "Namespace",
           "Tag",
           "Module"
         ],
         "unique": true,
-        "note": "prevents duplicate tags on the same entity within the same module"
+        "note": "the same record, namespace, value and module only once"
       }
     ],
     "dynamodb": {
@@ -145,16 +146,15 @@
     "note": "tags are deleted (hard delete in PostgreSQL) via Tag.remove() — no soft delete. DynamoDB keeps the history. A removed tag can be re-added and will create a new record with a new Id and CreatedAt"
   },
   "usagePatterns": {
-    "addTag": "Tag.add(ctx, { EntityType: 'PurchaseOrder', EntityId: id, Tag: 'urgent', Module: 'purchasing' })",
-    "removeTag": "Tag.remove(ctx, { EntityType: 'PurchaseOrder', EntityId: id, Tag: 'urgent', Module: 'purchasing' })",
-    "getEntityTags": "Tag.findByEntity(ctx, { EntityType: 'PurchaseOrder', EntityId: id })",
-    "findByTag": "Tag.findByTag(ctx, { EntityType: 'PurchaseOrder', Tag: 'urgent', Module: 'purchasing' })",
-    "namespaceExample": "Tag.add(ctx, { EntityType: 'MdmCompany', EntityId: id, Tag: 'gold', Namespace: 'supplier-tier', Module: 'purchasing' })"
+    "addTag": "Tag.add(ctx, { EntityType: 'MdmEntity', EntityId: id, Tag: 'drill-01', Namespace: 'Product.sku', Module: 'organization' })",
+    "removeTag": "Tag.remove(ctx, { EntityType: 'MdmEntity', EntityId: id, Tag: 'drill-01', Namespace: 'Product.sku', Module: 'organization' })",
+    "getEntityTags": "Tag.findByEntity(ctx, { EntityType: 'MdmEntity', EntityId: id })",
+    "findByTag": "Tag.findByTag(ctx, { EntityType: 'MdmEntity', Tag: 'drill-01', Namespace: 'Product.sku', Module: 'organization' })"
   },
   "rules": [
     "rule-tag-no-direct-write",
     "rule-tag-lowercase-normalized",
-    "rule-tag-unique-per-entity-module",
+    "rule-tag-unique-per-entity-namespace-module",
     "rule-tag-hard-delete-postgresql-only"
   ]
 }

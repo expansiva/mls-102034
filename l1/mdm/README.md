@@ -71,21 +71,87 @@ Postgres as source of truth, plus compact keys on the record (`relationshipRefs.
 Use a relationship, not a module join entity, when the fact is about two master records ("this person is
 responsible for that person", "this company supplies that product"). `GuardianOf` is `Person → Person | Animal`.
 
-## 5. Tags as an index: many rows per record
+## 5. Contacts, contact people and the tag index
 
-Besides `tags[]` on the record, the table `mdm_tag` (`persistence.ts:439`, `module.ts:487`) holds many
-rows per entity: `{ entityType, entityId, tag, namespace, module, createdBy… }`, indexed by
-`(entityType, tag, module)`, `(entityType, namespace, module)`, `(module, tag)`, unique on
-`(entityType, entityId, namespace, tag, module)`. A tag is at most 254 characters; a regular space is
-allowed and other whitespace is refused. Usecases `addTag`, `removeTag`, `findTagsByEntity`, `findTagsByTag`
-(routes `mdm.tag.*`). `findTagsByTag` is an indexed column lookup — this is the place for **secondary
-identifiers**: login e-mail, external system ids, badge numbers, one namespace each.
+### 5.1 "Contact" has two meanings
 
-**Login (decided 11/09/2026):** a person who signs in has one row `{ entityType: 'MdmEntity', entityId: mdmId,
-namespace: 'login', tag: <login e-mail>, module: 'organization' }`. The JWT carries the login e-mail and the
-authorities `<moduleId>:<actorId>`; the MDM carries where the person exists (`moduleTypes`) and each
-module's data (`details[<moduleId>]`). Unique across entities: `(namespace='login', tag, module)`.
-Facade: `ctx.mdm.identity.findByLogin` / `setLogin` / `invite` — see §11.
+| you want to store | it is | where |
+|---|---|---|
+| a phone, a WhatsApp, an e-mail | a way to reach a record | an item of `contacts` on that record: `{ type, value, label? }`, first is primary |
+| the person you talk to at a company | another person | a `Person` record of its own, linked to the company |
+
+The contact person has a name, and phones and e-mails of its own, so it never goes inside `contacts` of the company.
+There is no link type named "contact person": use the one that says what the person is to the company, with the
+function in `role`, which is free text.
+
+```ts
+// Ana works for Acme and answers for purchases.
+await ctx.mdm.entity.link({ fromId: acmeId, toId: anaId, type: 'Employs', role: 'purchasing contact' });
+// Not an employee: from the person to the company.
+await ctx.mdm.entity.link({ fromId: anaId, toId: acmeId, type: 'AssignedTo', role: 'purchasing contact' });
+```
+
+The number of the switchboard goes in `contacts` of the company; the mobile of Ana goes in `contacts` of Ana.
+
+**Legacy, only for modules that already use it:** a phone or e-mail as a `ContactChannel` record, linked by `HasContact`
+and found by `findByContact` (full scan). A new module does not use any of the three.
+
+### 5.2 `mdm_tag` is an index: from a value to a record
+
+The data lives on the record; the tag only finds it. Whoever finds a record by a tag checks the value on the record,
+because a tag can be older than the record. Table in `persistence.ts:438`, row type `MdmTagRecord` in `module.ts`.
+
+| `tag` | `namespace` | `module` | who writes it |
+|---|---|---|---|
+| `ana@mail.com` | `login` | `organization` | the platform (`setLogin`); one person per e-mail |
+| `agent-7` | `agent` | `organization` | the platform (`agentMember.ts`) |
+| `drill-01` | `Product.sku` | `organization` | the module that looks products up by SKU |
+| `12345678900` | `Person.docId` | `organization` | the module that looks people up by document |
+| `+55 11 98812-4035` | `contact` | `mdm` | the platform, from `contacts`, whatever the type |
+
+**`namespace` says which field the value comes from, and it is required.** The text `123456` alone means nothing: it can be
+a SKU, a badge or a phone. For a field of a record, write `Subtype.field`, such as `Product.sku`; when the field is inside
+the branch of the module, the path goes in it, such as `Product.lending.code`. The platform does not know the fields of a
+module: the module writes and removes their tags, in the transaction that writes the record.
+
+The ontology marks the value of a contact with `"indexedIn": "mdm_tag:Contact.{type}"`: one namespace per contact type, such
+as `Contact.WHATSAPP`, written by the module. Until modules write them, the `contact` row above is the one that is read.
+
+**What may repeat.** One record may have the same value in two namespaces: the same e-mail as `login` and as a contact. Two
+records may have the same value in one namespace: two people with one phone. Refused: the same record, namespace, value and
+module twice, and one login e-mail on two people.
+
+**The value** is stored in lower case and without the spaces around it; inside, exactly as written: `11 99999-0000` and
+`11999990000` are two tags. Up to 254 characters; a regular space is allowed, other whitespace is refused.
+
+| usecase (`tagUsecases.ts`, routes `mdm.tag.*`) | `namespace` |
+|---|---|
+| `addTag`, `findTagsByTag` | required, or `VALIDATION_ERROR` 400 |
+| `removeTag` | send it always; without it there is a temporary fallback for modules already generated |
+| `findTagsByEntity` | not a parameter; it lists every tag of the record |
+
+### 5.3 Which one finds what
+
+| question | use |
+|---|---|
+| which records are customers of this module? | `tags[]` on the record: the role, `<moduleId>.<Entity>` (§3). It is not a row of `mdm_tag` |
+| filter or sort by name, status or subtype | a column of the index table (`"indexed": true` in the ontology) |
+| who has this WhatsApp, phone or e-mail? | `ctx.mdm.entity.listByContact(value)`; it checks the record and leaves merged records out |
+| who signs in with this e-mail? | `ctx.mdm.identity.findByLogin(email)` (§11) |
+| which record has this code of mine? | `findTagsByTag({ entityType: 'MdmEntity', tag, namespace: 'Product.sku', module: 'organization' })`, then check the record |
+
+### 5.4 Login
+
+A person who signs in has one row `{ entityType: 'MdmEntity', entityId: mdmId, namespace: 'login', tag: <login e-mail>,
+module: 'organization' }` (decided 11/09/2026). The JWT carries the login e-mail and the authorities `<moduleId>:<actorId>`;
+the MDM carries where the person exists (`moduleTypes`) and the data of each module (`details[<moduleId>]`). An e-mail in
+`contacts` is not a login: the same address can be both, and changing one keeps the other.
+
+### 5.5 DynamoDB
+
+Only `addTag` sends the row to the backup. `login`, `agent`, `contact` and sample rows do not go, and `removeTag` does not
+remove the copy. **Do not restore the `mdmTag` table from DynamoDB:** the restore empties the table first, so every login is
+lost, and removed tags come back.
 
 ## 6. Prospects and promotion
 
@@ -106,7 +172,7 @@ records (`PendingMerge` when a candidate exists) and migrates relationships.
 | `findTagsByTag(entityType, tag, module, namespace)` | `mdm_tag` indexed columns | indexed |
 
 Pending: column index for `(docType, docId)`. Do not build a per-request path on `findByDocument` or on
-`findByContact`. A phone or e-mail of the record is `listByContact`.
+`findByContact`. A phone or e-mail of the record is `listByContact` (§5.3).
 
 ## 8. Other services on the record
 

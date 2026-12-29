@@ -109,14 +109,12 @@ tree, links, capabilities and rules) for the screen and for the generator — at
 - Catalog: 26 types in `defs/ontology.ts:616` (`RelationshipCatalog`: type, from subtypes, to subtypes, bidirectional). `HasContact`
   accepts any subtype → `ContactChannel`. Only `Family` is bidirectional (`mdmSupport.ts:33`). The catalog is **not enforced**: `link` checks that both
   records exist, not their subtypes, and does not refuse a second identical link (§4.1).
-- `link` (`mdmFacade.ts:713-726`) requires both ends to be permanent entities; `unlink` (`:728-742`) sets `status: 'Inactive'`, never deletes.
+- `link` (`mdmFacade.ts:714-727`) requires both ends to be permanent entities; `unlink` (`:729-743`) sets `status: 'Inactive'`, never deletes.
 - **Compact keys**: `mapRelationshipKeys` (`mdmSupport.ts:124-184`) maps each type × side to a key of `relationshipRefs` (48 distinct keys:
   `PartnersWith`/`Family` use one key for both sides; `CustomerOf`/`SupplierOf` share `{customers, suppliers}`). `buildCompactRelationshipRefs`
   (`:186-218`) fills them from **Active** relationships; `refreshRelationshipRefs` (`:250-317`) rewrites the document only when changed. Never
   write `relationshipRefs` by hand; never copy the key list — derive it from the catalog.
-- **Contacts**: a phone or e-mail is an item of `base.contacts` on the record (`ContactValue`, `module.ts:41-47`). The same write
-  keeps a tag in `mdm_tag` (`contactTags.ts:48`). `ContactChannel` and `HasContact` stay for modules that already link them; a new module
-  writes `base.contacts`. See §4.1.
+- **Contacts**: a phone or e-mail is an item of `base.contacts` on the record; the contact person of a company is another record. What each one is, the tag index and the legacy `ContactChannel`: `README.md` §5. How it is written: §4.1.
 
 ### 4.1 A person with a contact, in one write
 
@@ -145,8 +143,7 @@ A create that finds the same legal document returns the existing person and writ
 Replacing the list is one `update` of `contacts`. `contacts: null` stores `[]`. Omitting `contacts` keeps the stored list
 (`mdmSupport.ts:595-598`). The tag rows of namespace `contact` are rewritten only when the list changes (`entityPersistence.ts:377`).
 
-**Legacy.** `ContactChannel` plus `HasContact` still works, and so does a stored item `{ mdmId, title }` (`ContactSummaryValue`,
-`module.ts:50-56`). That item is kept as sent, is not tagged, and `listByContact` does not find it. A new module writes `base.contacts`.
+**Legacy.** A stored item `{ mdmId, title }` (`ContactSummaryValue`, `module.ts:50`) is kept as sent, is not tagged, and `listByContact` does not find it. The legacy channel: `README.md` §5.1.
 
 - **An e-mail contact is not a login.** The login is a row of `mdm_tag` with `namespace: 'login'` and `module: 'organization'` (§6). The same
   address can be both. Removing the contact keeps the login, and changing the login keeps the contact.
@@ -169,11 +166,11 @@ Replacing the list is one `update` of `contacts`. `contacts: null` stores `[]`. 
 
 | service | table | usecases | routes (`layer_2_controllers/router.ts`) | notes |
 |---|---|---|---|---|
-| tags (+ **login row**) | `mdm_tag` (`persistence.ts:438-482`): UNIQUE `(entityType, entityId, namespace, tag, module)`; partial UNIQUE `(namespace, tag, module) WHERE namespace='login'`; tag up to 254 chars, regular space allowed | `tagUsecases.ts`, `identityUsecases.ts` | `mdm.tag.add/remove/findByEntity/findByTag` | login = `{ entityType:'MdmEntity', entityId: mdmId, namespace:'login', tag: email, module:'organization' }` (`identityUsecases.ts:165-175`); one login per person: `setLogin` (`:127`) replaces the previous one, and `MDM_LOGIN_TAKEN` 409 when it is of another person; the login row is **not** sent to the outbox, unlike the other tags (`tagUsecases.ts`); `invite` (`:289`) calls collab-auth; `sessionContext.person` resolved in `l1/server/layer_2_controllers/execBff.ts:521` |
+| tags (+ **login row**) | `mdm_tag` (`persistence.ts:438-482`): UNIQUE `(entityType, entityId, namespace, tag, module)`; partial UNIQUE `(namespace, tag, module) WHERE namespace='login'`; tag up to 254 chars, regular space allowed | `tagUsecases.ts`, `identityUsecases.ts` | `mdm.tag.add/remove/findByEntity/findByTag` | what the index is and the namespace rule: `README.md` §5; login = `{ entityType:'MdmEntity', entityId: mdmId, namespace:'login', tag: email, module:'organization' }` (`identityUsecases.ts:165-175`); one login per person: `setLogin` (`:127`) replaces the previous one, and `MDM_LOGIN_TAKEN` 409 when it is of another person; the login row is **not** sent to the outbox, unlike the other tags (`tagUsecases.ts`); `invite` (`:284`) calls collab-auth; `sessionContext.person` resolved in `l1/server/layer_2_controllers/execBff.ts:521` |
 | comments | `mdm_comment` | `commentUsecases.ts` (≤4000 chars, 1 reply level, 15-min edit) | `mdm.comment.*` | |
 | attachments | `mdm_attachment` (`storageKey`, `storageProvider s3|local`, `category`, `deletedAt`, `details JSONB`) | `attachmentUsecases.ts` (attach/detach/find), `attachmentUpload.ts` (bytes → S3 or local disk, presigned GET) | `mdm.attachment.attach/detach/findByEntity`; upload/read HTTP in `l1/server/layer_1_external/storage/attachmentHttp.ts` | **no `module` column**; no upload widget in the base frontend yet; no generated module uses it yet |
 | status history | `mdm_status_history` | read `statusHistoryUsecases.ts`; write `core/DataRecordService.ts:273-315` | `mdm.statusHistory.findByEntity/findLatest` | `inactivate`/`reactivate` (`mdmFacade.ts:618-647`) do **not** write it |
-| number sequences | `mdm_number_sequence` (UNIQUE `sequenceKey`) | `numberSequenceUsecases.ts` (`SELECT … FOR UPDATE`) | `mdm.numberSequence.next`; in a module, `ctx.mdm.sequence.next({ entityType, scope? })` (`mdmFacade.ts:1068`) | the facade builds the key `{module}.{entityType}.{scope}` from the caller module |
+| number sequences | `mdm_number_sequence` (UNIQUE `sequenceKey`) | `numberSequenceUsecases.ts` (`SELECT … FOR UPDATE`) | `mdm.numberSequence.next`; in a module, `ctx.mdm.sequence.next({ entityType, scope? })` (`mdmFacade.ts:1069`) | the facade builds the key `{module}.{entityType}.{scope}` from the caller module |
 | kv | `mdm_kv` | `kvUsecases.ts` | `mdm.kv.get/put` | no data def |
 | audit | `mdm_audit_log` | write-only `core/DataRecordService.ts:159-202` | none | `diff` only in the Dynamo copy |
 | outbox / Dynamo mirror | `mdm_outbox` → `layer_1_external/queue/WriteBehindWorker.ts` → Dynamo; `RestoreFromDynamoUsecase.ts` back | | | the worker runs every 5 s, only with `WRITE_BEHIND_ENABLED` (`l1/server/.../startServer.ts:1216`); with it off the rows stay in the outbox; a job is tried up to 100 times; `mdm_replication_failures` declared, never written; `mdm_error_log`, `mdm_monitoring_write` write-only |
@@ -192,11 +189,11 @@ The ontology already says so: rule `rule-document-shape-validated` is listed wit
 
 ## 8. Prospects, promotion, merge, delete
 
-- `prospect.create` → index of prospects, status `New` (`mdmFacade.ts:748-760`); statuses `New | InProgress | PendingMerge | Promoted | Expired | Discarded`.
+- `prospect.create` → index of prospects, status `New` (`mdmFacade.ts:749-761`); statuses `New | InProgress | PendingMerge | Promoted | Expired | Discarded`.
 - `promoteToEntity` (`entityPersistence.ts:419-565`): dedup by `(docType, docId)` for Person/Company and `(contactType, value)` for ContactChannel;
   duplicate → `PendingMerge` + queue `mdm.pending-merge`; no duplicate → moves the index row, migrates relationships, **same `mdmId`**.
 - `mergeEntity` (`entityPersistence.ts:567-632`: loser `status: 'Merged'`, `mergedInto`) exists but is **not exported by the facade nor routed**.
-- `delete` (`mdmFacade.ts:649-711`) is physical; blocked by active relationships (`MDM_DELETE_BLOCKED_BY_RELATIONSHIPS` 409). Only for data recovery and tests; a module uses `inactivate`.
+- `delete` (`mdmFacade.ts:650-712`) is physical; blocked by active relationships (`MDM_DELETE_BLOCKED_BY_RELATIONSHIPS` 409). Only for data recovery and tests; a module uses `inactivate`.
 
 ## 9. Source of truth today — three copies, no binding
 
