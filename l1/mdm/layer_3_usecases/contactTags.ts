@@ -61,12 +61,7 @@ export async function syncContactTags(
   for (const row of rows) {
     if (wanted.delete(row.tag)) continue;
     await runtime.mdmTag.delete({
-      where: {
-        entityType: row.entityType,
-        entityId: row.entityId,
-        tag: row.tag,
-        module: row.module,
-      },
+      where: { id: row.id },
     });
   }
 

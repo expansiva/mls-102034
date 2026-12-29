@@ -178,12 +178,7 @@ export async function setLogin(
       for (const row of previous) {
         if (row.id === record.id) continue;
         await runtime.mdmTag.delete({
-          where: {
-            entityType: row.entityType,
-            entityId: row.entityId,
-            tag: row.tag,
-            module: row.module,
-          },
+          where: { id: row.id },
         });
         await AuditLogService.record(ctx, runtime, {
           entityType: 'MdmTag',

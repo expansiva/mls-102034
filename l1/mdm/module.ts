@@ -657,7 +657,7 @@ export interface AddTagParams {
   entityType: string;
   entityId: string;
   tag: string;
-  namespace?: string | null;
+  namespace: string;
   module: string;
   createdBy?: string;
   createdByType?: MdmActorType;
@@ -667,6 +667,8 @@ export interface RemoveTagParams {
   entityType: string;
   entityId: string;
   tag: string;
+  /** Absent, null or blank keeps the temporary fallback until every caller sends it. */
+  namespace?: string | null;
   module: string;
 }
 
@@ -679,7 +681,7 @@ export interface FindTagsByTagParams {
   entityType: string;
   tag: string;
   module?: string;
-  namespace?: string | null;
+  namespace: string;
 }
 
 export interface AddCommentParams {

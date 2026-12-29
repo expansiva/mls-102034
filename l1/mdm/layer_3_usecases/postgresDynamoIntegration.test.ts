@@ -608,6 +608,7 @@ test('postgres and dynamodb integration - tag add stores locally and replicates 
     entityType: 'MdmEntity',
     entityId: entity.mdmId,
     tag: 'VIP',
+    namespace: 'purchasing.rank',
     module: 'purchasing',
   });
 

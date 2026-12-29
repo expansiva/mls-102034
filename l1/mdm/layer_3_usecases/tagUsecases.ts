@@ -19,6 +19,27 @@ function normalizeTagValue(value: string): string {
   return value.trim().toLowerCase();
 }
 
+function requireNamespace(namespace: string | null | undefined): string {
+  const value = typeof namespace === 'string' ? namespace.trim() : '';
+  if (!value) {
+    throw new AppError('VALIDATION_ERROR', 'namespace is required', 400, { field: 'namespace' });
+  }
+  return value;
+}
+
+/** Temporary until every caller sends namespace. Generated SKU deletes omit it, and a login row can share the value. */
+const OWN_ROUTINE_NAMESPACES = new Set(['login', 'agent']);
+
+function pickTagWithoutNamespace(rows: MdmTagRecord[]): { row?: MdmTagRecord; ambiguous: MdmTagRecord[] } {
+  const blank = rows.filter((row) => !(row.namespace ?? '').trim());
+  if (blank.length === 1) return { row: blank[0], ambiguous: [] };
+  if (blank.length > 1) return { ambiguous: blank };
+  const open = rows.filter((row) => !OWN_ROUTINE_NAMESPACES.has((row.namespace ?? '').trim()));
+  if (open.length === 1) return { row: open[0], ambiguous: [] };
+  if (open.length > 1) return { ambiguous: open };
+  return { ambiguous: [] };
+}
+
 function validateTagValue(tag: string): void {
   if (!tag) {
     throw new AppError('VALIDATION_ERROR', 'tag is required', 400, { field: 'tag' });
@@ -57,6 +78,7 @@ export async function addTag(
 ) {
   const normalizedTag = normalizeTagValue(params.tag);
   validateTagValue(normalizedTag);
+  const namespace = requireNamespace(params.namespace);
 
   return runMonitoredWrite(ctx, {
     entityType: params.entityType,
@@ -72,6 +94,7 @@ export async function addTag(
         entityType: params.entityType,
         entityId: params.entityId,
         tag: normalizedTag,
+        namespace,
         module: params.module,
       },
     });
@@ -90,7 +113,7 @@ export async function addTag(
       entityType: params.entityType,
       entityId: params.entityId,
       tag: normalizedTag,
-      namespace: params.namespace ?? null,
+      namespace,
       module: params.module,
       createdBy: actorId,
       createdByType: actorType,
@@ -132,6 +155,7 @@ export async function removeTag(
 ) {
   const normalizedTag = normalizeTagValue(params.tag);
   validateTagValue(normalizedTag);
+  const namespace = typeof params.namespace === 'string' ? params.namespace.trim() : '';
 
   return runMonitoredWrite(ctx, {
     entityType: params.entityType,
@@ -140,7 +164,7 @@ export async function removeTag(
     routine: 'mdm.tag.remove',
     action: 'delete',
   }, async () => {
-    const existing = await ctx.data.mdmTag.findOne({
+    const rows = await ctx.data.mdmTag.findMany({
       where: {
         entityType: params.entityType,
         entityId: params.entityId,
@@ -148,6 +172,16 @@ export async function removeTag(
         module: params.module,
       },
     });
+    const picked = namespace
+      ? { row: rows.find((row) => (row.namespace ?? '').trim() === namespace), ambiguous: [] as MdmTagRecord[] }
+      : pickTagWithoutNamespace(rows);
+    if (picked.ambiguous.length > 0) {
+      throw new AppError('VALIDATION_ERROR', 'namespace is required', 400, {
+        field: 'namespace',
+        namespaces: picked.ambiguous.map((row) => row.namespace ?? ''),
+      });
+    }
+    const existing = picked.row;
 
     if (!existing) {
       throw new AppError('NOT_FOUND', 'Tag not found', 404, {
@@ -155,17 +189,13 @@ export async function removeTag(
         entityId: params.entityId,
         tag: normalizedTag,
         module: params.module,
+        ...(namespace ? { namespace } : {}),
       });
     }
 
     await ctx.data.runInTransaction(async (runtime) => {
       await runtime.mdmTag.delete({
-        where: {
-          entityType: params.entityType,
-          entityId: params.entityId,
-          tag: normalizedTag,
-          module: params.module,
-        },
+        where: { id: existing.id },
       });
       await AuditLogService.record(ctx, runtime, {
         entityType: 'MdmTag',
@@ -209,12 +239,13 @@ export async function findTagsByTag(
 ) {
   const normalizedTag = normalizeTagValue(params.tag);
   validateTagValue(normalizedTag);
+  const namespace = requireNamespace(params.namespace);
   const records = await ctx.data.mdmTag.findMany({
     where: {
       entityType: params.entityType,
       tag: normalizedTag,
       module: params.module,
-      namespace: params.namespace ?? undefined,
+      namespace,
     },
     orderBy: {
       field: 'createdAt',

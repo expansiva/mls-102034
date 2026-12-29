@@ -13,7 +13,7 @@ import { CacheRuntimeRedis } from '/_102034_/l1/server/layer_1_external/cache/Ca
 import { createIdentityCache, identityCacheKey } from '/_102034_/l1/server/layer_1_external/cache/identityCache.js';
 import type { ICacheRuntime } from '/_102034_/l1/server/layer_1_external/cache/CacheRuntimeMemory.js';
 import type { ITableRuntime } from '/_102034_/l1/server/layer_1_external/data/runtime.js';
-import type { MdmTagRecord } from '/_102034_/l1/mdm/module.js';
+import { MDM_ORGANIZATION_MODULE_ID, type MdmTagRecord } from '/_102034_/l1/mdm/module.js';
 
 async function createPerson(ctx: ReturnType<typeof createRequestContext>, name: string) {
   return ctx.mdm.entity.create({
@@ -57,6 +57,34 @@ test('setLogin refuses the same e-mail on a second person and replaces the row o
   });
   assert.equal(rows.length, 1);
   assert.equal(rows[0]?.tag, 'aluno.novo@academia.test');
+});
+
+test('changing the login keeps a contact tag of the same value and module', async () => {
+  const ctx = createRequestContext();
+  const ana = await createPerson(ctx, 'Ana');
+  await ctx.mdm.identity.setLogin(ana.mdmId, 'ana@mail.com');
+  await ctx.data.mdmTag.insert({
+    record: {
+      id: ctx.idGenerator.newId(),
+      entityType: 'MdmEntity',
+      entityId: ana.mdmId,
+      tag: 'ana@mail.com',
+      namespace: 'Contact.EMAIL',
+      module: MDM_ORGANIZATION_MODULE_ID,
+      createdBy: 'fixture',
+      createdByType: 'system',
+      createdAt: ctx.clock.nowIso(),
+    },
+  });
+
+  await ctx.mdm.identity.setLogin(ana.mdmId, 'ana.nova@mail.com');
+  const rows = await ctx.data.mdmTag.findMany({ where: { entityId: ana.mdmId } });
+  const contact = rows.filter((row) => row.namespace === 'Contact.EMAIL');
+  const login = rows.filter((row) => row.namespace === 'login');
+  assert.equal(contact.length, 1);
+  assert.equal(contact[0]?.tag, 'ana@mail.com');
+  assert.equal(login.length, 1);
+  assert.equal(login[0]?.tag, 'ana.nova@mail.com');
 });
 
 test('invite writes the login row, returns a token, and findByLogin matches', async () => {

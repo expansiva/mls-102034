@@ -227,3 +227,70 @@ test('rt348 s3: a module equal to the database is zero steps (primary key, index
   });
   assert.deepEqual(stepsOf(planModuleMigration([current], [definition])), []);
 });
+
+const TAG = 'mdm_tag';
+const tagColumns = [
+  { name: 'id', postgresType: 'TEXT' },
+  { name: 'entityType', postgresType: 'TEXT' },
+  { name: 'entityId', postgresType: 'TEXT' },
+  { name: 'tag', postgresType: 'TEXT' },
+  { name: 'namespace', postgresType: 'TEXT', nullable: true },
+  { name: 'module', postgresType: 'TEXT' },
+  { name: 'createdBy', postgresType: 'TEXT' },
+  { name: 'createdByType', postgresType: 'TEXT' },
+  { name: 'createdAt', postgresType: 'TIMESTAMPTZ' },
+];
+const tagColumnRows = tagColumns.map((column) => ({
+  name: column.name,
+  type: column.postgresType === 'TIMESTAMPTZ' ? 'timestamp with time zone' : 'text',
+  nullable: column.nullable === true,
+  defaultSql: null,
+}));
+const otherTagIndexes = [
+  { name: 'idx_mdm_tag_entity', unique: false, columns: ['entitytype', 'entityid'], where: null },
+  { name: 'idx_mdm_tag_lookup', unique: false, columns: ['entitytype', 'tag', 'module'], where: null },
+  { name: 'idx_mdm_tag_namespace', unique: false, columns: ['entitytype', 'namespace', 'module'], where: null },
+  { name: 'idx_mdm_tag_module_tag', unique: false, columns: ['module', 'tag'], where: null },
+  { name: 'idx_mdm_tag_login_unique', unique: true, columns: ['namespace', 'tag', 'module'], where: "namespace='login'" },
+];
+
+function tagNext(uniqueColumns: string[]): NextTable {
+  return {
+    tableName: TAG,
+    columns: tagColumns,
+    primaryKey: ['id'],
+    indexes: [
+      { name: 'idx_mdm_tag_entity', columns: ['entityType', 'entityId'] },
+      { name: 'idx_mdm_tag_lookup', columns: ['entityType', 'tag', 'module'] },
+      { name: 'idx_mdm_tag_namespace', columns: ['entityType', 'namespace', 'module'] },
+      { name: 'idx_mdm_tag_module_tag', columns: ['module', 'tag'] },
+      { name: 'idx_mdm_tag_unique', columns: uniqueColumns, unique: true },
+      { name: 'idx_mdm_tag_login_unique', columns: ['namespace', 'tag', 'module'], unique: true, where: `"namespace" = 'login'` },
+    ],
+  };
+}
+
+test('rt413: the old tag unique index is dropped and recreated, and the new one is no step', () => {
+  const current = existing({
+    name: TAG,
+    columns: tagColumnRows,
+    indexes: [
+      ...otherTagIndexes,
+      { name: 'idx_mdm_tag_unique', unique: true, columns: ['entitytype', 'entityid', 'tag', 'module'], where: null },
+    ],
+  });
+  const steps = stepsOf(planModuleMigration([current], [tagNext(['entityType', 'entityId', 'namespace', 'tag', 'module'])]));
+  assert.deepEqual(steps.map((step) => step.kind), ['dropIndex', 'createIndex']);
+  assert.equal(steps.some((step) => step.kind === 'addColumn' || step.kind === 'alterType'), false);
+  assert.equal((steps[1] as { index: string }).index, 'idx_mdm_tag_unique');
+
+  const already = existing({
+    name: TAG,
+    columns: tagColumnRows,
+    indexes: [
+      ...otherTagIndexes,
+      { name: 'idx_mdm_tag_unique', unique: true, columns: ['entitytype', 'entityid', 'namespace', 'tag', 'module'], where: null },
+    ],
+  });
+  assert.deepEqual(stepsOf(planModuleMigration([already], [tagNext(['entityType', 'entityId', 'namespace', 'tag', 'module'])])), []);
+});

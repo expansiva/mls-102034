@@ -335,6 +335,7 @@ test('execBff supports tag add and find flow', async () => {
         entityType: 'MdmCompany',
         entityId: 'company-tag-1',
         tag: 'VIP',
+        namespace: 'purchasing.rank',
         module: 'purchasing',
       },
       meta: {

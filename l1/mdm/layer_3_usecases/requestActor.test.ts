@@ -22,12 +22,12 @@ test('the author type: the agent when the server-side caller said so, a user whe
 
 test('what an agent writes is recorded with its id and the agent type, in the columns that already exist', async () => {
   const ctx = contextWith({ userId: 'agent-1', actorType: 'agent', source: 'message' });
-  const written = await addTag(ctx, { entityType: 'MdmCompany', entityId: 'e-1', tag: 'seen', module: 'modA' });
+  const written = await addTag(ctx, { entityType: 'MdmCompany', entityId: 'e-1', tag: 'seen', namespace: 'modA.seen', module: 'modA' });
   assert.equal(written.tag.createdBy, 'agent-1');
   assert.equal(written.tag.createdByType, 'agent');
 
   const person = contextWith({ userId: 'ana@example.test', source: 'message' });
-  const byPerson = await addTag(person, { entityType: 'MdmCompany', entityId: 'e-2', tag: 'seen', module: 'modA' });
+  const byPerson = await addTag(person, { entityType: 'MdmCompany', entityId: 'e-2', tag: 'seen', namespace: 'modA.seen', module: 'modA' });
   assert.equal(byPerson.tag.createdBy, 'ana@example.test');
   assert.equal(byPerson.tag.createdByType, 'user');
 });
