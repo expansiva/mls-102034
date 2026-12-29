@@ -23,7 +23,7 @@
     "Tag": {
       "type": "string",
       "required": true,
-      "constraints": "the label value. Lowercase, max 50 chars, no spaces — use hyphens if needed (e.g. 'at-risk', 'capex', 'vip'). Normalized to lowercase on write by the routine"
+      "constraints": "the label value. Lowercase, max 254 chars; a regular space is allowed (e.g. '+55 11 98812-4035', 'at-risk'). Tab, line break and other whitespace are refused. Normalized to lowercase on write by the routine"
     },
     "Namespace": {
       "type": "string",

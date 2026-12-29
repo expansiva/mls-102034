@@ -115,7 +115,7 @@ export const mdmPlatformCatalog = {
         "(entityType, tag, module)",
         "(entityType, namespace, module)",
         "(module, tag)",
-        "unique (entityType, entityId, tag, module)",
+        "unique (entityType, entityId, namespace, tag, module)",
         "unique (namespace, tag, module) WHERE namespace='login'"
       ],
       "operations": [
@@ -259,7 +259,7 @@ export const mdmPlatformCatalog = {
       "cost": "indexed"
     },
     {
-      "lookup": "findTagsByTag(entityType, tag, module)",
+      "lookup": "findTagsByTag(entityType, tag, module, namespace)",
       "cost": "indexed — use for identifiers looked up per request"
     },
     {

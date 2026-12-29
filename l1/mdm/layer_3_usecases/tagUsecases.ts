@@ -44,11 +44,11 @@ function validateTagValue(tag: string): void {
   if (!tag) {
     throw new AppError('VALIDATION_ERROR', 'tag is required', 400, { field: 'tag' });
   }
-  if (tag.length > 50) {
-    throw new AppError('VALIDATION_ERROR', 'tag exceeds 50 chars', 400, { field: 'tag' });
+  if (tag.length > 254) {
+    throw new AppError('VALIDATION_ERROR', 'tag exceeds 254 chars', 400, { field: 'tag' });
   }
-  if (/\s/u.test(tag)) {
-    throw new AppError('VALIDATION_ERROR', 'tag cannot contain spaces', 400, { field: 'tag' });
+  if (/[^\S ]/u.test(tag)) {
+    throw new AppError('VALIDATION_ERROR', 'tag cannot contain whitespace other than spaces', 400, { field: 'tag' });
   }
 }
 

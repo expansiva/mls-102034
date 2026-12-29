@@ -75,7 +75,8 @@ responsible for that person", "this company supplies that product"). `GuardianOf
 Besides `tags[]` on the record, the table `mdm_tag` (`persistence.ts:439`, `module.ts:487`) holds many
 rows per entity: `{ entityType, entityId, tag, namespace, module, createdBy… }`, indexed by
 `(entityType, tag, module)`, `(entityType, namespace, module)`, `(module, tag)`, unique on
-`(entityType, entityId, tag, module)`. Usecases `addTag`, `removeTag`, `findTagsByEntity`, `findTagsByTag`
+`(entityType, entityId, namespace, tag, module)`. A tag is at most 254 characters; a regular space is
+allowed and other whitespace is refused. Usecases `addTag`, `removeTag`, `findTagsByEntity`, `findTagsByTag`
 (routes `mdm.tag.*`). `findTagsByTag` is an indexed column lookup — this is the place for **secondary
 identifiers**: login e-mail, external system ids, badge numbers, one namespace each.
 
@@ -101,7 +102,7 @@ records (`PendingMerge` when a candidate exists) and migrates relationships.
 | `findByDocument(docType, docId)` | `mdmEntityIndex.findMany()` then `.find` in JS (`MdmRecordStore.ts:34`) | **full scan** |
 | `listByContact(value)` | `mdm_tag` namespace `contact`, then the value is checked on the record (`mdmFacade.ts:543`) | indexed |
 | `findByContact(type, value)` | loads all `ContactChannel` records and their documents, compares in JS (`MdmRecordStore.ts:47`) | **full scan** |
-| `findTagsByTag(entityType, tag, module)` | `mdm_tag` indexed columns | indexed |
+| `findTagsByTag(entityType, tag, module, namespace)` | `mdm_tag` indexed columns | indexed |
 
 Pending: column index for `(docType, docId)`. Do not build a per-request path on `findByDocument` or on
 `findByContact`. A phone or e-mail of the record is `listByContact`.

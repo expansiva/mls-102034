@@ -214,3 +214,30 @@ test('a SKU replace without namespace ends with only the new tag', async () => {
   const rows = await findTagsByEntity(ctx, base);
   assert.deepEqual(rows.map((row) => row.tag), ['new-sku']);
 });
+
+test('a tag may hold 254 letters and a regular space, and refuses 255 or a tab', async () => {
+  const runtime = createMemoryDataRuntime();
+  const ctx = createRequestContext(runtime);
+  const phone = '+55 11 98812-4035';
+  const stored = await addTag(ctx, { ...base, tag: phone, namespace: 'Contact.PHONE' });
+  const found = await findTagsByTag(ctx, { ...base, tag: phone, namespace: 'Contact.PHONE' });
+  assert.equal(found.length, 1);
+  assert.equal(found[0]?.id, stored.tag.id);
+  assert.equal(found[0]?.tag, phone);
+
+  const longTag = `a ${'b'.repeat(252)}`;
+  assert.equal(longTag.length, 254);
+  await addTag(ctx, { ...base, tag: longTag, namespace: 'Product.sku' });
+  assert.equal((await findTagsByTag(ctx, { ...base, tag: longTag, namespace: 'Product.sku' })).length, 1);
+
+  await assert.rejects(
+    () => addTag(ctx, { ...base, tag: `${longTag}c`, namespace: 'Product.sku' }),
+    (error: unknown) => error instanceof AppError && error.message === 'tag exceeds 254 chars',
+  );
+  for (const fn of [addTag, removeTag, findTagsByTag] as const) {
+    await assert.rejects(
+      () => fn(ctx, { ...base, tag: 'ab\tcd', namespace: 'Product.sku' }),
+      (error: unknown) => error instanceof AppError && error.message === 'tag cannot contain whitespace other than spaces',
+    );
+  }
+});

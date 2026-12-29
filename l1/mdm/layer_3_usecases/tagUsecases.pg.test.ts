@@ -104,4 +104,13 @@ test('real Postgres: the old tag unique index is replaced and the same value liv
   );
   const shared = await db.query(`SELECT namespace FROM "mdm_tag" WHERE tag = 'ana@mail.com' ORDER BY namespace`);
   assert.deepEqual(shared.rows.map((row) => row.namespace), ['Contact.EMAIL', 'login']);
+
+  const longTag = `a ${'b'.repeat(252)}`;
+  await db.query(
+    `INSERT INTO "mdm_tag" ("id", "entityType", "entityId", "tag", "namespace", "module", "createdBy", "createdByType", "createdAt")
+     VALUES ('long-1', 'MdmEntity', 'p1', $1, 'Product.sku', 'organization', 'fixture', 'system', NOW())`,
+    [longTag],
+  );
+  const long = await db.query('SELECT tag FROM "mdm_tag" WHERE id = $1', ['long-1']);
+  assert.equal(long.rows[0]?.tag, longTag);
 });
