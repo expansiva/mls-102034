@@ -272,7 +272,7 @@ test('execBff supports user-like person creation, get and list flow', async () =
   const listedData = listed.response.data as { items: Array<{ mdmId: string; subtype: string }> };
 
   assert.equal(fetchedData.details.name, 'Carlos Pereira');
-  assert.equal(fetchedData.details.docId, '12345678900');
+  assert.equal(fetchedData.details.docId, '123.456.789-00');
   assert.equal(listedData.items.some((item) => item.mdmId === createdData.mdmId), true);
 });
 

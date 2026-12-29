@@ -27,6 +27,8 @@ Status: `Active | Inactive | Merged | Blocked`. Records are never deleted (see Â
 `general` is reserved: the engine keeps the key and does not filter it; field schema is not enforced here.
 `docType/docId` is the **national/legal document** and is `UNIQUE (docType, docId)` among permanent
 records (`MdmEntity`, `defs/ontology.ts:283`). Prospects may duplicate it until promotion.
+The number is stored and compared exactly as the module sent it; cleaning and validating it is a
+module rule.
 
 ## 2. Keys open, content closed (visibility)
 

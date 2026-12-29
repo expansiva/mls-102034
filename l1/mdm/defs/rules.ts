@@ -153,7 +153,6 @@ export const MdmRules = {
     entities: ['Person'],
     acceptanceCriteria: [
       'If docType is SSN and countryCode is US, the UNIQUE(docType, docId) constraint in Postgres applies.',
-      'SSN is stored as digits only, no dashes.',
       'SSN is never returned in list responses — only in single-entity reads with explicit field projection.',
     ],
   },
@@ -181,7 +180,6 @@ export const MdmRules = {
     entities: ['Company'],
     acceptanceCriteria: [
       'If docType is EIN and countryCode is US, the UNIQUE(docType, docId) constraint applies.',
-      'EIN is stored as digits only, no dashes.',
     ],
   },
 

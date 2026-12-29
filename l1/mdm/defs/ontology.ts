@@ -293,7 +293,6 @@ export const MdmEntity = {
       sync: 'SYNC',
       required: false,
       description: 'UNIQUE constraint on (docType, docId) — enforces deduplication for permanent records.',
-      constraints: 'Formatted without punctuation.',
     },
     countryCode:    { type: 'string',            sync: 'async', constraints: 'Default: US' },
     tags:           { type: 'string[]',          sync: 'async', required: false },

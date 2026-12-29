@@ -376,6 +376,8 @@ function applyRegistrationMarker(detail: MdmDetailRecord, draft: boolean): void 
   }
 }
 
+// No longer used by the platform: a document number is stored as received.
+// Goes away once the server generator stops importing it.
 export function normalizeDocumentId(docId?: string | null): string | null {
   if (!docId) {
     return null;
@@ -414,9 +416,8 @@ export function normalizeDetailInput(
   const nowIso = ctx.clock.nowIso();
   const countryCode = explicitCountryCode(rawInput.countryCode, draft);
   const name = typeof rawInput.name === 'string' ? rawInput.name : (draft ? '' : String(rawInput.name));
-  const docId = normalizeDocumentId(
-    typeof rawInput.docId === 'string' ? rawInput.docId : null,
-  );
+  // Stored as received; an empty string clears the number.
+  const docId = typeof rawInput.docId === 'string' && rawInput.docId !== '' ? rawInput.docId : null;
   const value = normalizeContactValue(
     typeof rawInput.value === 'string' ? rawInput.value : null,
   );
@@ -544,9 +545,7 @@ export function applyPatchToDetail(
     countryCode: countryWasInformed
       ? explicitCountryCode(patchRecord.countryCode, draft)
       : (draft ? currentDetail.countryCode : normalizeCountryCode(currentDetail.countryCode)),
-    docId: normalizeDocumentId(
-      (patch.docId as string | undefined) ?? (currentDetail.docId as string | undefined),
-    ),
+    docId: ((patch.docId as string | undefined) ?? (currentDetail.docId as string | undefined)) || null,
     value: normalizeContactValue(
       (patchRecord.value as string | undefined) ??
       ((currentRecord.value as string | undefined) ?? undefined),
