@@ -376,17 +376,6 @@ function applyRegistrationMarker(detail: MdmDetailRecord, draft: boolean): void 
   }
 }
 
-// No longer used by the platform: a document number is stored as received.
-// Goes away once the server generator stops importing it.
-export function normalizeDocumentId(docId?: string | null): string | null {
-  if (!docId) {
-    return null;
-  }
-
-  const normalized = docId.replace(/[^\dA-Za-z]/g, '').trim();
-  return normalized || null;
-}
-
 export function normalizeContactValue(value?: string | null): string | null {
   if (!value) {
     return null;
