@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequestContext } from '/_102034_/l1/server/layer_2_controllers/execBff.js';
 import type { RequestContext } from '/_102034_/l1/server/layer_2_controllers/contracts.js';
-import { MdmRecordEntity } from '/_102034_/l1/mdm/layer_3_usecases/internal/MdmRecordStore.js';
 import { findRegistrationCandidates } from '/_102034_/l1/mdm/layer_3_usecases/registrationCandidates.js';
 
 function ctxAt(day: string): RequestContext {
@@ -12,121 +11,74 @@ function ctxAt(day: string): RequestContext {
   return ctx;
 }
 
-async function person(ctx: RequestContext, name: string): Promise<string> {
+async function person(ctx: RequestContext, name: string, value?: string, type = 'EMAIL'): Promise<string> {
   const created = await ctx.mdm.entity.create({
-    details: { subtype: 'Person', name, countryCode: 'BR' },
+    details: {
+      subtype: 'Person',
+      name,
+      countryCode: 'BR',
+      ...(value ? { contacts: [{ type, value }] } : {}),
+    },
   });
   return created.mdmId;
 }
 
-async function channel(
-  ctx: RequestContext,
-  contactType: string,
-  value: string,
-): Promise<string> {
-  const created = await ctx.mdm.entity.create({
-    details: { subtype: 'ContactChannel', name: value, contactType, value, countryCode: 'BR' },
-  });
-  return created.mdmId;
-}
+test('lists every person with the same contact value and does not keep only the first', async () => {
+  const ctx = ctxAt('2026-10-17');
+  const ada = await person(ctx, 'Ada', 'Ada@Mail.com ');
+  const grace = await person(ctx, 'Grace', 'ada@mail.com');
+  const found = await findRegistrationCandidates(ctx, '  ada@mail.com ');
+  assert.deepEqual(found.map((item) => item.mdmId), [ada, grace].sort());
+});
 
-async function owns(
-  ctx: RequestContext,
-  fromId: string,
-  toId: string,
-  patch: { status?: 'Active' | 'Inactive' | 'PendingConfirmation'; validFrom?: string; validTo?: string | null } = {},
-): Promise<void> {
-  await ctx.mdm.entity.link({
-    fromId,
-    toId,
-    type: 'HasContact',
-    status: patch.status,
-    validFrom: patch.validFrom,
-    validTo: patch.validTo,
-  });
-}
+test('the contact type is ignored when the value matches the email', async () => {
+  const ctx = ctxAt('2026-10-17');
+  const ada = await person(ctx, 'Ada', 'ada@example.com', 'WHATSAPP');
+  assert.deepEqual(await findRegistrationCandidates(ctx, 'ada@example.com'), [{ mdmId: ada }]);
+});
 
-async function summary(ctx: RequestContext, personId: string, channelId: string): Promise<void> {
-  const current = await ctx.mdm.entity.get({ mdmId: personId });
+test('a person that only has the legacy channel is not a candidate', async () => {
+  const ctx = ctxAt('2026-10-17');
+  const ada = await person(ctx, 'Ada');
+  const mail = await ctx.mdm.entity.create({
+    details: { subtype: 'ContactChannel', name: 'ada@example.com', contactType: 'Email', value: 'ada@example.com', countryCode: 'BR' },
+  });
+  await ctx.mdm.entity.link({ fromId: ada, toId: mail.mdmId, type: 'HasContact' });
+  const current = await ctx.mdm.entity.get({ mdmId: ada });
   await ctx.mdm.entity.update({
-    mdmId: personId,
+    mdmId: ada,
     expectedVersion: current.version,
-    patch: { contacts: [{ mdmId: channelId, title: 'email' }] },
+    patch: { contacts: [{ mdmId: mail.mdmId, title: 'email' }] },
   });
-}
-
-test('lists every person behind every matching channel and does not keep only the first', async () => {
-  const ctx = ctxAt('2026-10-17');
-  const ada = await person(ctx, 'Ada');
-  const grace = await person(ctx, 'Grace');
-  const first = await channel(ctx, 'Email', 'ada@example.com');
-  const second = await channel(ctx, 'email', ' ADA@example.com ');
-  await owns(ctx, ada, first);
-  await owns(ctx, grace, second);
-  const located = await MdmRecordEntity.findEntityByContact(ctx, 'Email', 'ada@example.com');
-  assert.equal(located?.subtype, 'ContactChannel');
-  const found = await findRegistrationCandidates(ctx, '  Ada@Example.com ');
-  assert.deepEqual(found.map((item) => item.mdmId).sort(), [ada, grace].sort());
+  assert.deepEqual(await findRegistrationCandidates(ctx, 'ada@example.com'), []);
 });
 
-test('a channel with no owner is not a person', async () => {
+test('a company with the same contact stays out', async () => {
   const ctx = ctxAt('2026-10-17');
-  await channel(ctx, 'Email', 'solo@example.com');
-  assert.deepEqual(await findRegistrationCandidates(ctx, 'solo@example.com'), []);
-});
-
-test('a persisted ContactSummary that points at the channel is a candidate', async () => {
-  const ctx = ctxAt('2026-10-17');
-  const ada = await person(ctx, 'Ada');
-  const mail = await channel(ctx, 'Email', 'ada@example.com');
-  await summary(ctx, ada, mail);
-  assert.deepEqual(await findRegistrationCandidates(ctx, 'ada@example.com'), [{ mdmId: ada }]);
-});
-
-test('inactive, pending and out-of-window links are not owners', async () => {
-  const ctx = ctxAt('2026-10-17');
-  const inactive = await person(ctx, 'Inactive');
-  const pending = await person(ctx, 'Pending');
-  const ended = await person(ctx, 'Ended');
-  const future = await person(ctx, 'Future');
-  const open = await person(ctx, 'Open');
-  const mail = await channel(ctx, 'Email', 'ada@example.com');
-  await owns(ctx, inactive, mail, { status: 'Inactive' });
-  await owns(ctx, pending, mail, { status: 'PendingConfirmation' });
-  await owns(ctx, ended, mail, { validTo: '2026-10-16' });
-  await owns(ctx, future, mail, { validFrom: '2026-10-18' });
-  await owns(ctx, open, mail, { validFrom: '2026-10-17', validTo: '2026-10-17' });
-  assert.deepEqual(await findRegistrationCandidates(ctx, 'ada@example.com'), [{ mdmId: open }]);
-});
-
-test('company, other contact types and a different email stay out', async () => {
-  const ctx = ctxAt('2026-10-17');
-  const ada = await person(ctx, 'Ada');
-  const company = await ctx.mdm.entity.create({
-    details: { subtype: 'Company', name: 'Acme', legalName: 'Acme Ltd', countryCode: 'BR', companyKind: 'LegalEntity' },
+  const ada = await person(ctx, 'Ada', 'ada@example.com');
+  await ctx.mdm.entity.create({
+    details: {
+      subtype: 'Company',
+      name: 'Acme',
+      legalName: 'Acme Ltd',
+      countryCode: 'BR',
+      companyKind: 'LegalEntity',
+      contacts: [{ type: 'EMAIL', value: 'ada@example.com' }],
+    },
   });
-  const mail = await channel(ctx, 'Email', 'ada@example.com');
-  const phone = await channel(ctx, 'Phone', 'ada@example.com');
-  const other = await channel(ctx, 'EMAIL', 'other@example.com');
-  await owns(ctx, ada, mail);
-  await owns(ctx, company.mdmId, mail);
-  await owns(ctx, ada, phone);
-  const stranger = await person(ctx, 'Stranger');
-  await owns(ctx, stranger, other);
-  await summary(ctx, company.mdmId, mail);
   assert.deepEqual(await findRegistrationCandidates(ctx, 'ada@example.com'), [{ mdmId: ada }]);
 });
 
-test('relationship and summary for the same person count once', async () => {
+test('the same person is listed once, in mdmId order', async () => {
   const ctx = ctxAt('2026-10-17');
-  const ada = await person(ctx, 'Ada');
-  const mail = await channel(ctx, 'Email', 'ada@example.com');
-  await owns(ctx, ada, mail);
-  await summary(ctx, ada, mail);
-  assert.deepEqual(await findRegistrationCandidates(ctx, 'ada@example.com'), [{ mdmId: ada }]);
+  const ada = await person(ctx, 'Ada', 'ada@example.com');
+  const grace = await person(ctx, 'Grace', 'ada@example.com');
+  const found = await findRegistrationCandidates(ctx, 'ada@example.com');
+  assert.deepEqual(found, [ada, grace].sort().map((mdmId) => ({ mdmId })));
 });
 
 test('blank email yields no candidates', async () => {
   const ctx = ctxAt('2026-10-17');
+  await person(ctx, 'Ada', 'ada@example.com');
   assert.deepEqual(await findRegistrationCandidates(ctx, '   '), []);
 });

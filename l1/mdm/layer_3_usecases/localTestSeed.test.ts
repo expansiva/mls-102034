@@ -137,13 +137,12 @@ test('a repeat keeps ids and tester-filled data without a new version', async ()
 test('an ambiguous contact is not released', async () => {
   const ctx = ctxAt('2026-10-18');
   const email = localTestEmail('102047', 'responsavel');
-  const ada = await ctx.mdm.entity.create({ details: { subtype: 'Person', name: 'Ada', countryCode: 'US' } });
-  const grace = await ctx.mdm.entity.create({ details: { subtype: 'Person', name: 'Grace', countryCode: 'US' } });
-  const mail = await ctx.mdm.entity.create({
-    details: { subtype: 'ContactChannel', name: 'mail', contactType: 'Email', value: email, countryCode: 'US' },
+  await ctx.mdm.entity.create({
+    details: { subtype: 'Person', name: 'Ada', countryCode: 'US', contacts: [{ type: 'EMAIL', value: email }] },
   });
-  await ctx.mdm.entity.link({ fromId: ada.mdmId, toId: mail.mdmId, type: 'HasContact' });
-  await ctx.mdm.entity.link({ fromId: grace.mdmId, toId: mail.mdmId, type: 'HasContact' });
+  await ctx.mdm.entity.create({
+    details: { subtype: 'Person', name: 'Grace', countryCode: 'US', contacts: [{ type: 'EMAIL', value: email }] },
+  });
   await assert.rejects(
     ensureLocalTestPair(ctx, projectsConfig(), binding()),
     /ambiguous and was not released/,

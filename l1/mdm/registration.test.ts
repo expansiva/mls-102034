@@ -99,13 +99,12 @@ async function snapshot(ctx: RequestContext): Promise<string> {
 async function seedPair(ctx: RequestContext, binding: OrganizationBinding, email: string): Promise<void> {
   const config = loadRegistrationScope().config;
   await ensureOrganizationCompany(ctx, binding, config);
-  const ada = await ctx.mdm.entity.create({ details: { subtype: 'Person', name: 'Ada', countryCode: 'US' } });
-  const grace = await ctx.mdm.entity.create({ details: { subtype: 'Person', name: 'Grace', countryCode: 'US' } });
-  const mail = await ctx.mdm.entity.create({
-    details: { subtype: 'ContactChannel', name: 'mail', contactType: 'Email', value: email, countryCode: 'US' },
+  await ctx.mdm.entity.create({
+    details: { subtype: 'Person', name: 'Ada', countryCode: 'US', contacts: [{ type: 'EMAIL', value: email }] },
   });
-  await ctx.mdm.entity.link({ fromId: ada.mdmId, toId: mail.mdmId, type: 'HasContact' });
-  await ctx.mdm.entity.link({ fromId: grace.mdmId, toId: mail.mdmId, type: 'HasContact' });
+  await ctx.mdm.entity.create({
+    details: { subtype: 'Person', name: 'Grace', countryCode: 'US', contacts: [{ type: 'EMAIL', value: email }] },
+  });
 }
 
 test('pending read needs no person and returns only id, status and version', async () => {

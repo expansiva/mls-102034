@@ -75,17 +75,16 @@ function config(moduleId: string, personType = 'Aluno'): ProjectOnboardingConfig
   return { moduleId, entryPath: '/inicio', personType, companyType: `${moduleId}.Academia` };
 }
 
-async function seedAmbiguous(ctx: RequestContext, email: string): Promise<{ ada: string; grace: string; mail: string }> {
+async function seedAmbiguous(ctx: RequestContext, email: string): Promise<{ ada: string; grace: string }> {
   await ensureOrganizationCompany(ctx, binding('org-a'), config('mod-a'));
   await ensureOrganizationCompany(ctx, binding('org-b'), config('mod-b'));
-  const ada = await ctx.mdm.entity.create({ details: { subtype: 'Person', name: 'Ada', countryCode: 'US' } });
-  const grace = await ctx.mdm.entity.create({ details: { subtype: 'Person', name: 'Grace', countryCode: 'US' } });
-  const mail = await ctx.mdm.entity.create({
-    details: { subtype: 'ContactChannel', name: 'mail', contactType: 'Email', value: email, countryCode: 'US' },
+  const ada = await ctx.mdm.entity.create({
+    details: { subtype: 'Person', name: 'Ada', countryCode: 'US', contacts: [{ type: 'EMAIL', value: email }] },
   });
-  await ctx.mdm.entity.link({ fromId: ada.mdmId, toId: mail.mdmId, type: 'HasContact' });
-  await ctx.mdm.entity.link({ fromId: grace.mdmId, toId: mail.mdmId, type: 'HasContact' });
-  return { ada: ada.mdmId, grace: grace.mdmId, mail: mail.mdmId };
+  const grace = await ctx.mdm.entity.create({
+    details: { subtype: 'Person', name: 'Grace', countryCode: 'US', contacts: [{ type: 'EMAIL', value: email }] },
+  });
+  return { ada: ada.mdmId, grace: grace.mdmId };
 }
 
 async function personCount(ctx: RequestContext): Promise<number> {
@@ -165,13 +164,13 @@ test('a candidate that lost the contact is refused and create-new still uses the
   const listed = await listOrganizationAccessRequests(ctx, 'org-a');
   const token = listed[0]?.candidateIds[0];
   assert.ok(token);
-  const relationships = await ctx.data.mdmRelationship.findMany({ where: { fromId: seeded.ada, type: 'HasContact' } });
-  for (const relationship of relationships) {
-    await ctx.data.mdmRelationship.delete({ where: { id: relationship.id } });
-  }
-  const graceRelationships = await ctx.data.mdmRelationship.findMany({ where: { fromId: seeded.grace, type: 'HasContact' } });
-  for (const relationship of graceRelationships) {
-    await ctx.data.mdmRelationship.delete({ where: { id: relationship.id } });
+  for (const mdmId of [seeded.ada, seeded.grace]) {
+    const current = await ctx.mdm.entity.get({ mdmId });
+    await ctx.mdm.entity.update({
+      mdmId,
+      expectedVersion: current.version,
+      patch: { contacts: [] },
+    });
   }
   await assert.rejects(
     () => resolveAccessRequest(ctx, binding('org-a'), config('mod-a'), { email: 'resolver', name: 'Resolver' }, {

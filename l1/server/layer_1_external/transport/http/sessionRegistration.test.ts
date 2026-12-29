@@ -91,13 +91,12 @@ async function loginCount(ctx: RequestContext, email: string): Promise<number> {
 
 async function seedAmbiguous(ctx: RequestContext, email: string): Promise<void> {
   await ensureOrganizationCompany(ctx, binding('org-a'), config('mod-a'));
-  const ada = await ctx.mdm.entity.create({ details: { subtype: 'Person', name: 'Ada', countryCode: 'US' } });
-  const grace = await ctx.mdm.entity.create({ details: { subtype: 'Person', name: 'Grace', countryCode: 'US' } });
-  const mail = await ctx.mdm.entity.create({
-    details: { subtype: 'ContactChannel', name: 'mail', contactType: 'Email', value: email, countryCode: 'US' },
+  await ctx.mdm.entity.create({
+    details: { subtype: 'Person', name: 'Ada', countryCode: 'US', contacts: [{ type: 'EMAIL', value: email }] },
   });
-  await ctx.mdm.entity.link({ fromId: ada.mdmId, toId: mail.mdmId, type: 'HasContact' });
-  await ctx.mdm.entity.link({ fromId: grace.mdmId, toId: mail.mdmId, type: 'HasContact' });
+  await ctx.mdm.entity.create({
+    details: { subtype: 'Person', name: 'Grace', countryCode: 'US', contacts: [{ type: 'EMAIL', value: email }] },
+  });
 }
 
 test('register uses the session and ignores identity fields in the body', async () => {

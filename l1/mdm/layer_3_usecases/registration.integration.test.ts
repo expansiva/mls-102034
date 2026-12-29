@@ -256,17 +256,14 @@ test(
       assert.equal(await loginCount(pool, tables.tag, rollbackEmail), 0);
 
       const pendingPerson = await createRequestContext(setup).mdm.entity.create({
-        details: { subtype: 'Person', name: 'Pending', countryCode: 'BR' },
+        details: {
+          subtype: 'Person',
+          name: 'Pending',
+          countryCode: 'BR',
+          contacts: [{ type: 'EMAIL', value: pendingEmail }],
+        },
       });
-      const pendingChannel = await createRequestContext(setup).mdm.entity.create({
-        details: { subtype: 'ContactChannel', name: pendingEmail, contactType: 'Email', value: pendingEmail, countryCode: 'BR' },
-      });
-      trackedIds.push(pendingPerson.mdmId, pendingChannel.mdmId);
-      await createRequestContext(setup).mdm.entity.link({
-        fromId: pendingPerson.mdmId,
-        toId: pendingChannel.mdmId,
-        type: 'HasContact',
-      });
+      trackedIds.push(pendingPerson.mdmId);
       const pendingLeft = ensureSelfRegistration(
         createRequestContext(createPostgresDataRuntime(env)),
         bindingA,
@@ -349,20 +346,17 @@ test(
       assert.equal(await loginCount(pool, tables.tag, pendingEmail), 1);
 
       const takenPerson = await createRequestContext(setup).mdm.entity.create({
-        details: { subtype: 'Person', name: 'Taken Candidate', countryCode: 'BR' },
-      });
-      const takenChannel = await createRequestContext(setup).mdm.entity.create({
-        details: { subtype: 'ContactChannel', name: takenEmail, contactType: 'Email', value: takenEmail, countryCode: 'BR' },
+        details: {
+          subtype: 'Person',
+          name: 'Taken Candidate',
+          countryCode: 'BR',
+          contacts: [{ type: 'EMAIL', value: takenEmail }],
+        },
       });
       const takenOwner = await createRequestContext(setup).mdm.entity.create({
         details: { subtype: 'Person', name: 'Taken Owner', countryCode: 'BR' },
       });
-      trackedIds.push(takenPerson.mdmId, takenChannel.mdmId, takenOwner.mdmId);
-      await createRequestContext(setup).mdm.entity.link({
-        fromId: takenPerson.mdmId,
-        toId: takenChannel.mdmId,
-        type: 'HasContact',
-      });
+      trackedIds.push(takenPerson.mdmId, takenOwner.mdmId);
       const takenOpen = await ensureSelfRegistration(
         createRequestContext(createPostgresDataRuntime(env)),
         bindingA,

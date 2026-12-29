@@ -191,13 +191,12 @@ test('an existing login is reused and its name and country stay', async () => {
 test('ambiguous contacts open one pending request and do not create a login', async () => {
   const ctx = ctxAt('2026-10-17');
   await company(ctx, 'org-a', 'mod-a');
-  const ada = await ctx.mdm.entity.create({ details: { subtype: 'Person', name: 'Ada', countryCode: 'US' } });
-  const grace = await ctx.mdm.entity.create({ details: { subtype: 'Person', name: 'Grace', countryCode: 'US' } });
-  const mail = await ctx.mdm.entity.create({
-    details: { subtype: 'ContactChannel', name: 'mail', contactType: 'Email', value: 'ada@example.com', countryCode: 'US' },
+  await ctx.mdm.entity.create({
+    details: { subtype: 'Person', name: 'Ada', countryCode: 'US', contacts: [{ type: 'EMAIL', value: 'ada@example.com' }] },
   });
-  await ctx.mdm.entity.link({ fromId: ada.mdmId, toId: mail.mdmId, type: 'HasContact' });
-  await ctx.mdm.entity.link({ fromId: grace.mdmId, toId: mail.mdmId, type: 'HasContact' });
+  await ctx.mdm.entity.create({
+    details: { subtype: 'Person', name: 'Grace', countryCode: 'US', contacts: [{ type: 'EMAIL', value: 'ada@example.com' }] },
+  });
   const first = await ensureSelfRegistration(ctx, binding('org-a'), config('mod-a'), { email: 'ada@example.com', name: 'Ada' });
   const second = await ensureSelfRegistration(ctx, binding('org-a'), config('mod-a'), { email: 'ada@example.com', name: 'Changed' });
   assert.equal(first.status, 'pending');
@@ -221,13 +220,12 @@ test('two organizations share one login and keep separate requests out of each o
   const ctx = ctxAt('2026-10-17');
   const first = await ensureOrganizationCompany(ctx, binding('org-a', 'A'), config('mod-a'));
   const second = await ensureOrganizationCompany(ctx, binding('org-b', 'B'), config('mod-b', 'Socio'));
-  const ada = await ctx.mdm.entity.create({ details: { subtype: 'Person', name: 'Ada', countryCode: 'US' } });
-  const grace = await ctx.mdm.entity.create({ details: { subtype: 'Person', name: 'Grace', countryCode: 'US' } });
-  const mail = await ctx.mdm.entity.create({
-    details: { subtype: 'ContactChannel', name: 'mail', contactType: 'Email', value: 'ada@example.com', countryCode: 'US' },
+  const ada = await ctx.mdm.entity.create({
+    details: { subtype: 'Person', name: 'Ada', countryCode: 'US', contacts: [{ type: 'EMAIL', value: 'ada@example.com' }] },
   });
-  await ctx.mdm.entity.link({ fromId: ada.mdmId, toId: mail.mdmId, type: 'HasContact' });
-  await ctx.mdm.entity.link({ fromId: grace.mdmId, toId: mail.mdmId, type: 'HasContact' });
+  await ctx.mdm.entity.create({
+    details: { subtype: 'Person', name: 'Grace', countryCode: 'US', contacts: [{ type: 'EMAIL', value: 'ada@example.com' }] },
+  });
   const pendingA = await ensureSelfRegistration(ctx, binding('org-a', 'A'), config('mod-a'), { email: 'ada@example.com', name: 'Ada' });
   const pendingB = await ensureSelfRegistration(ctx, binding('org-b', 'B'), config('mod-b', 'Socio'), { email: 'ada@example.com', name: 'Ada' });
   assert.equal(pendingA.status, 'pending');
